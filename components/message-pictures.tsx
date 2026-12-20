@@ -1,6 +1,6 @@
-// A picture an agent put right in its message opens large over the page, as
-// bb's own click does, and an area of it takes a comment. The message's other
-// pictures are an arrow away.
+// A picture an agent put in its message or on a question card opens large over
+// the page, as bb's own click does, and an area of it takes a comment. The
+// message's other pictures are an arrow away.
 import { useEffect, useRef, useState } from "react";
 import { useSdk } from "@get-bb/plugin-sdk/app";
 import { RegionImage } from "@/components/region-image";
@@ -10,23 +10,21 @@ import { Icon, type IconName } from "@/components/ui/icon";
 import { useBrowserDimmingModal } from "@/hooks/useBrowserDimmingModal";
 import { useThreadComposer } from "@/lib/annotations";
 import { picturePath, useAnnotationsOn, type FilePending } from "@/lib/files";
+import { openPictures, useOpenedPictures, type OpenedPictures } from "@/lib/pictures";
 
 /** An arrow stands beside the picture; on a phone under it, as the picture takes the whole width. */
 const ARROW = "top-1/2 -translate-y-1/2 max-md:bottom-[max(0.5rem,env(safe-area-inset-bottom))] max-md:top-auto max-md:translate-y-0";
 
-type Picture = { path: string; src: string };
-type Opened = { threadId: string; pictures: Picture[]; index: number };
-
-/** The pictures of a message that open here: a picture that is a link stays one, and a question card enlarges its own. */
+/** The pictures of a message that open here: a picture that is a link stays one. A card opens the pictures of its choices itself. */
 function picturesOf(message: Element): { image: HTMLImageElement; path: string }[] {
   return Array.from(message.querySelectorAll("img")).flatMap((image) => {
-    const path = image.closest("a, [data-inbox-card]") ? null : picturePath(image);
+    const path = image.closest("a") ? null : picturePath(image);
     return path === null ? [] : [{ image, path }];
   });
 }
 
 export function MessagePictures() {
-  const [opened, setOpened] = useState<Opened | null>(null);
+  const opened = useOpenedPictures();
   useEffect(() => {
     // Before bb's own click on the picture.
     const onClick = (event: MouseEvent) => {
@@ -37,16 +35,16 @@ export function MessagePictures() {
       const index = pictures.findIndex(({ image }) => image === event.target);
       if (index < 0) return;
       event.stopPropagation();
-      setOpened({ threadId, pictures: pictures.map(({ image, path }) => ({ path, src: image.src })), index });
+      openPictures({ threadId, pictures: pictures.map(({ image, path }) => ({ path, src: image.src })), index });
     };
     document.addEventListener("click", onClick, true);
     return () => document.removeEventListener("click", onClick, true);
   }, []);
   if (opened === null) return null;
-  return <PicturePopup {...opened} onMove={(index) => setOpened({ ...opened, index })} onClose={() => setOpened(null)} />;
+  return <PicturePopup {...opened} onMove={(index) => openPictures({ ...opened, index })} onClose={() => openPictures(null)} />;
 }
 
-function PicturePopup({ threadId, pictures, index, onMove, onClose }: Opened & { onMove: (index: number) => void; onClose: () => void }) {
+function PicturePopup({ threadId, pictures, index, onMove, onClose }: OpenedPictures & { onMove: (index: number) => void; onClose: () => void }) {
   const { path, src } = pictures[index];
   const { annotations, actions } = useAnnotationsOn(useSdk(), useThreadComposer(threadId), threadId, path);
   const [pending, setPending] = useState<FilePending | null>(null);

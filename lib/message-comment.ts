@@ -2,9 +2,9 @@
 // existing annotation clicked in the timeline. The selection menu action and
 // the timeline highlighter only know where the user is; the box itself is
 // drawn by the app overlay, so this store hands the request over.
-import { useSyncExternalStore } from "react";
 import type { PopoverAnchor } from "@/components/annotate-popover";
 import type { Annotation } from "@/lib/annotations";
+import { overlayStore } from "@/lib/overlay-store";
 
 export type MessageComment = { threadId: string; anchor: PopoverAnchor } & (
   | {
@@ -16,20 +16,4 @@ export type MessageComment = { threadId: string; anchor: PopoverAnchor } & (
   | { annotation: Annotation; target?: never; range?: never }
 );
 
-let current: MessageComment | null = null;
-const listeners = new Set<() => void>();
-
-export function openMessageComment(next: MessageComment | null) {
-  current = next;
-  listeners.forEach((listener) => listener());
-}
-
-export function useMessageComment(): MessageComment | null {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => void listeners.delete(listener);
-    },
-    () => current,
-  );
-}
+export const { open: openMessageComment, useCurrent: useMessageComment } = overlayStore<MessageComment>();

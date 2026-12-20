@@ -5,39 +5,29 @@
 // goes to the agent with the user's next message.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { experimental_ImageLightbox, Markdown, useSdk, type ExperimentalCodeFenceRendererProps } from "@get-bb/plugin-sdk/app";
+import { Markdown, useSdk, type ExperimentalCodeFenceRendererProps } from "@get-bb/plugin-sdk/app";
 import { dataUrl, useThreadFile } from "@/lib/files";
 import { comment, pendingIds, restyle, uncomment, update, useAnnotations, useThreadComposer } from "@/lib/annotations";
 import { ANSWER_ICON, SKIP_ICON } from "@/components/inbox-icons";
 import { pillId } from "@/lib/feedback";
+import { openPictures } from "@/lib/pictures";
 import { answerKey, parseQuestion, type Choice, type Question } from "@/lib/question";
 
-const ImageLightbox = experimental_ImageLightbox;
-
-/** A picture on the thread's machine as a data URL. */
-function useThreadImage(threadId: string, path: string) {
-  const { file } = useThreadFile(threadId, path);
-  if (file === null || "error" in file) return file;
-  return { src: dataUrl(file) };
-}
-
 function ChoiceImage({ threadId, path, label }: { threadId: string; path: string; label: string }) {
-  const image = useThreadImage(threadId, path);
-  const [open, setOpen] = useState(false);
-  if (image === null) return <div className="h-24 animate-pulse rounded-md bg-muted" />;
-  if ("error" in image)
+  const { file, absolute } = useThreadFile(threadId, path);
+  if (file === null || absolute === undefined) return <div className="h-24 animate-pulse rounded-md bg-muted" />;
+  if ("error" in file)
     return (
       <p className="text-xs text-destructive">
-        Cannot show {path}: {image.error}
+        Cannot show {path}: {file.error}
       </p>
     );
+  const src = dataUrl(file);
+  const open = () => openPictures({ threadId, pictures: [{ path: absolute, src }], index: 0 });
   return (
-    <>
-      <button type="button" className="block" onClick={() => setOpen(true)} aria-label={`Enlarge the picture of ${label}`}>
-        <img src={image.src} alt={label} className="max-h-60 max-w-full rounded-md border border-border object-contain" />
-      </button>
-      <ImageLightbox title={label} isOpen={open} imageAlt={label} imageSrc={image.src} onClose={() => setOpen(false)} />
-    </>
+    <button type="button" className="block" onClick={open} aria-label={`Enlarge the picture of ${label}`}>
+      <img src={src} alt={label} className="max-h-60 max-w-full rounded-md border border-border object-contain" />
+    </button>
   );
 }
 
