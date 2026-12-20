@@ -18,7 +18,7 @@ function picturePath(target: EventTarget): string | null {
 export function MarkdownFile(props: PluginFileOpenerProps) {
   const navigate = useBbNavigate();
   const { file, error, hostId } = useFile(props);
-  const { annotations, actions } = useFileAnnotations(props);
+  const { annotations, actions, threadId } = useFileAnnotations(props);
   if (error || file === null) return <FileState error={error} />;
   // Before bb's own click on a picture, which only zooms it; a picture from the web still does.
   const openPicture = (event: MouseEvent) => {
@@ -30,7 +30,7 @@ export function MarkdownFile(props: PluginFileOpenerProps) {
   return (
     <div className="h-full overflow-y-auto" onClickCapture={openPicture}>
       {actions === null && <NoThreadNote />}
-      <AnnotatedMarkdown className="px-6 py-4" content={fileText(file)} annotations={annotations} actions={actions} />
+      <AnnotatedMarkdown className="px-6 py-4" content={fileText(file)} threadId={threadId} annotations={annotations} actions={actions} />
     </div>
   );
 }

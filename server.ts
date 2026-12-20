@@ -15,7 +15,10 @@ import {
   readQuestions,
   readReplaced,
   REPLACED_KEY,
+  worthKeeping,
+  type Annotation,
 } from "./lib/feedback";
+import { annotationContract } from "./lib/rpc";
 import { HIDE_ADD_TO_CHAT, INBOX_PANEL_ID, LINK_PREVIEW } from "./lib/settings";
 import { ACTION_INSTRUCTIONS } from "./lib/action";
 import { askedIn, QUESTION_INSTRUCTIONS, replacesQuestion } from "./lib/question";
@@ -78,53 +81,92 @@ export default async function plugin(bb: BbPluginApi) {
   // Only a matter of looks: the plugin works without it.
   placeIcon().catch((error) => bb.log.error(`Placing the Inbox icon failed: ${String(error)}`));
 
-  // The unsent annotations of each thread as they were when the user last sent
-  // a message. bb takes the whole draft on a send, so one of them still unsent
-  // when the turn ends had no pill in that message: its pill was deleted. The
-  // end of the turn forgets them. Kept in memory: after a restart the next send
-  // starts again.
-  const unsentAtSend = new Map<string, Set<string>>();
+  /** Change a thread's annotations and tell every window. Returns without a write when `edit` gives the list back. */
+  const change = (threadId: string, edit: (list: Annotation[]) => Annotation[]) =>
+    inTurn(async () => {
+      const list = readAnnotations(await bb.sdk.threads.getPluginMetadata({ pluginId, threadId }));
+      const next = edit(list);
+      if (next === list) return;
+      await bb.sdk.threads.updatePluginMetadata({ pluginId, threadId, set: { [ANNOTATIONS_KEY]: next as unknown as JsonValue } });
+      bb.realtime.publish(ANNOTATIONS_CHANGED, threadId);
+    });
+
+  bb.rpc.register(annotationContract, {
+    add: async ({ threadId, annotation }) => {
+      const added: Annotation = { ...annotation, id: crypto.randomUUID(), createdAt: Date.now() };
+      await change(threadId, (list) => [...list, added]);
+      return added;
+    },
+    update: async ({ threadId, id, patch }) => {
+      await change(threadId, (list) => {
+        if (!list.some((item) => item.id === id)) throw new Error("This comment no longer exists");
+        return list.map((item) => (item.id === id ? { ...item, ...patch } : item));
+      });
+      return { ok: true as const };
+    },
+    remove: async ({ threadId, id }) => {
+      await change(threadId, (list) => list.filter((item) => item.id !== id));
+      return { ok: true as const };
+    },
+  });
 
   bb.ui.registerMentionProvider({
     id: MENTION_PROVIDER,
     label: "Comments",
     // Pills are only put in by the plugin, never picked from the menu.
     search: () => [],
-    resolve: (itemId) =>
-      inTurn(async () => {
-        const target = parsePillId(itemId);
-        if (target === null) throw new Error("This pill is broken. Remove it and comment again.");
-        const list = readAnnotations(await bb.sdk.threads.getPluginMetadata({ pluginId, threadId: target.threadId }));
+    resolve: async (itemId) => {
+      const target = parsePillId(itemId);
+      if (target === null) throw new Error("This pill is broken. Remove it and comment again.");
+      let context = "";
+      await change(target.threadId, (list) => {
         const annotation = list.find((item) => item.id === target.annotationId);
         if (!annotation) throw new Error("This comment no longer exists. Remove its pill and comment again.");
-        const unsent = unsentAtSend.get(target.threadId) ?? new Set<string>();
-        for (const item of list) if (item.sentAt === undefined && item.id !== annotation.id) unsent.add(item.id);
-        unsentAtSend.set(target.threadId, unsent);
-        const sent = list.map((item) => (item.id === annotation.id ? { ...item, sentAt: Date.now() } : item));
-        await bb.sdk.threads.updatePluginMetadata({
-          pluginId,
-          threadId: target.threadId,
-          set: { [ANNOTATIONS_KEY]: sent as unknown as JsonValue },
-        });
-        bb.realtime.publish(ANNOTATIONS_CHANGED, target.threadId);
-        return { context: formatAnnotation(annotation) };
-      }),
+        context = formatAnnotation(annotation);
+        return list.map((item) => (item === annotation ? { ...item, sentAt: Date.now() } : item));
+      });
+      return { context };
+    },
   });
+
+  // While a message waits in bb's queue its pills are neither in the draft nor
+  // sent: the annotations keep its id, so their cards do not take a second answer.
+  type Queued = { id: string; threadId: string; content: { type: string; mentions?: { resource: object }[] }[] };
+  const pillsOf = (entry: Queued) =>
+    entry.content
+      .flatMap(({ mentions }) => mentions ?? [])
+      .map(({ resource }) => resource as { kind: string; pluginId?: string; itemId?: string })
+      .filter((resource) => resource.kind === "plugin" && resource.pluginId === pluginId)
+      .map(({ itemId }) => parsePillId((itemId ?? "").slice(MENTION_PROVIDER.length + 1))?.annotationId);
+  const onQueue = (edit: (entry: Queued, item: Annotation) => Annotation) => ({ entry }: { entry: Queued }) => {
+    change(entry.threadId, (list) => {
+      const next = list.map((item) => edit(entry, item));
+      return next.some((item, index) => item !== list[index]) ? next : list;
+    }).catch((error) => bb.log.error(`Reading the queue of ${entry.threadId} failed: ${String(error)}`));
+  };
+  const leaveQueue = onQueue((entry, item) => {
+    const { queuedIn, ...rest } = item;
+    return queuedIn === entry.id ? rest : item;
+  });
+  bb.events.on("message.queued", onQueue((entry, item) => (pillsOf(entry).includes(item.id) ? { ...item, queuedIn: entry.id } : item)));
+  bb.events.on("message.dispatched", leaveQueue);
+  bb.events.on("message.cancelled", leaveQueue);
 
   bb.agents.contributeInstructions(() => `${QUESTION_INSTRUCTIONS}\n\n${ACTION_INSTRUCTIONS}`);
 
   // What the agent wrote in the thread's last turn, oldest first. An agent may
-  // write on after a question, so the last text alone is not enough.
+  // write on after a question, so the last text alone is not enough. A
+  // subagent's turns and texts lie inside the turn and are not the agent's own.
   const turnTexts = async (threadId: string) => {
-    const texts: { text: string; at: number }[] = [];
+    const texts: { text: string; at: number; turnId: string }[] = [];
     let beforeSeq: number | undefined;
     for (;;) {
       const events = await bb.sdk.threads.events.list({ threadId, order: "desc", types: ["turn/started", "item/completed"], beforeSeq });
       for (const event of events) {
-        if (event.type === "turn/started") return texts.reverse();
-        if (event.type !== "item/completed") continue;
+        if (event.type === "turn/started" && !event.data.parentToolCallId) return texts.reverse();
+        if (event.type !== "item/completed" || event.scope.kind !== "turn") continue;
         const { item } = event.data;
-        if (item.type === "agentMessage" && !item.parentToolCallId) texts.push({ text: item.text, at: event.createdAt });
+        if (item.type === "agentMessage" && !item.parentToolCallId) texts.push({ text: item.text, at: event.createdAt, turnId: event.scope.turnId });
       }
       if (events.length === 0) return texts.reverse();
       beforeSeq = events[events.length - 1].seq;
@@ -133,44 +175,49 @@ export default async function plugin(bb: BbPluginApi) {
 
   // At the end of a turn: keep the questions of its replies, so the Inbox counts
   // the ones still unanswered after the thread moves on (a question asked again
-  // is kept once, with the time of its latest asking); and forget the
-  // annotations whose pills were deleted before the last send.
-  bb.events.on("thread.idle", ({ thread }) =>
-    inTurn(async () => {
-      const metadata = await bb.sdk.threads.getPluginMetadata({ pluginId, threadId: thread.id });
+  // is kept once, with the time of its latest asking), and close the cards of
+  // those asked again; and forget the annotations no longer worth keeping.
+  const endTurn = async (threadId: string) => {
+    const texts = await turnTexts(threadId);
+    const turnEndedAt = Date.now();
+    await inTurn(async () => {
+      const metadata = await bb.sdk.threads.getPluginMetadata({ pluginId, threadId });
       const set: Record<string, JsonValue> = {};
 
       let questions = readQuestions(metadata);
       let closed = readReplaced(metadata);
-      const texts = await turnTexts(thread.id);
-      const turnEndedAt = Date.now();
-      for (const { text, at } of texts) {
+      for (const { text, at, turnId } of texts) {
         const blocks = askedIn(text);
         const asked = blocks.map(({ question }) => question);
         const lines = blocks.flatMap(({ replaces }) => replaces);
-        // An earlier question a `Replaces:` line names, unless this text asks it again word for word.
-        const isReplaced = (question: string) => !asked.includes(question) && lines.some((line) => replacesQuestion(line, question));
-        const kept = questions.filter(({ question }) => !asked.includes(question));
-        const replaced = kept.filter(({ question }) => isReplaced(question)).map(({ question }) => question);
-        questions = [...kept.filter(({ question }) => !replaced.includes(question)), ...asked.map((question) => ({ question, at, turnEndedAt }))];
-        closed = [...new Set([...closed.filter((question) => !asked.includes(question)), ...replaced])];
+        const earlier = questions.filter(({ question }) => !asked.includes(question));
+        const reworded = earlier.filter(({ question }) => lines.some((line) => replacesQuestion(line, question))).map(({ question }) => question);
+        const repeated = asked.filter((question) => [...questions, ...closed].some((item) => item.question === question));
+        questions = [
+          ...earlier.filter(({ question }) => !reworded.includes(question)),
+          ...asked.map((question) => ({ question, at, turnEndedAt })),
+        ];
+        closed = [
+          ...closed.filter(({ question }) => !reworded.includes(question) && !repeated.includes(question)),
+          ...reworded.map((question) => ({ question })),
+          ...repeated.map((question) => ({ question, openTurn: turnId })),
+        ];
       }
       if (texts.some(({ text }) => askedIn(text).length > 0)) {
         set[QUESTIONS_KEY] = questions as unknown as JsonValue;
-        set[REPLACED_KEY] = closed;
+        set[REPLACED_KEY] = closed as unknown as JsonValue;
       }
 
-      const deleted = unsentAtSend.get(thread.id);
-      unsentAtSend.delete(thread.id);
-      if (deleted) {
-        const list = readAnnotations(metadata);
-        const kept = list.filter((item) => !(deleted.has(item.id) && item.sentAt === undefined));
-        if (kept.length < list.length) set[ANNOTATIONS_KEY] = kept as unknown as JsonValue;
-      }
+      const annotations = readAnnotations(metadata);
+      const kept = annotations.filter((annotation) => worthKeeping(annotation, turnEndedAt));
+      if (kept.length < annotations.length) set[ANNOTATIONS_KEY] = kept as unknown as JsonValue;
 
       if (Object.keys(set).length === 0) return;
-      await bb.sdk.threads.updatePluginMetadata({ pluginId, threadId: thread.id, set });
-      bb.realtime.publish(ANNOTATIONS_CHANGED, thread.id);
-    }).catch((error) => bb.log.error(`Ending the turn of ${thread.id} failed: ${String(error)}`)),
+      await bb.sdk.threads.updatePluginMetadata({ pluginId, threadId, set });
+      bb.realtime.publish(ANNOTATIONS_CHANGED, threadId);
+    });
+  };
+  bb.events.on("thread.idle", ({ thread }) =>
+    endTurn(thread.id).catch((error) => bb.log.error(`Ending the turn of ${thread.id} failed: ${String(error)}`)),
   );
 }

@@ -34,6 +34,10 @@ function rowColumn(rowId: string): Element | null {
   return document.querySelector(`${ROW}[data-timeline-row-id="${CSS.escape(rowId)}"] ${AGENT_TEXT}`);
 }
 
+/** The thread a link belongs to: of its timeline row, or of the Markdown file it stands in; null elsewhere. */
+export const threadOfLink = (link: Element): string | null =>
+  link.closest(ROW)?.getAttribute("data-timeline-row-id")?.split(":")[0] ?? link.closest<HTMLElement>("[data-inbox-thread]")?.dataset.inboxThread ?? null;
+
 /** Thread ids of the agent messages now in the DOM. */
 function visibleThreads(): string[] {
   const ids = new Set<string>();

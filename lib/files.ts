@@ -1,8 +1,8 @@
 // Shared plumbing of the file viewers: read the file, and the thread's
 // annotations on it.
 import { useEffect, useState } from "react";
-import { experimental_useEnvironment, experimental_useThread, useComposer, useSdk, type PluginFileOpenerProps } from "@get-bb/plugin-sdk/app";
-import { comment, pendingIds, uncomment, updateComment, useAnnotations, useThreadComposer, type Annotation } from "@/lib/annotations";
+import { experimental_useEnvironment, experimental_useThread, useComposer, useSdk, type PluginBrowserBbSdk, type PluginFileOpenerProps } from "@get-bb/plugin-sdk/app";
+import { comment, pendingIds, uncomment, update, useAnnotations, useThreadComposer, type Annotation } from "@/lib/annotations";
 import { useInboxPageThread } from "@/components/inbox-page";
 import type { PopoverAnchor } from "@/components/annotate-popover";
 
@@ -107,10 +107,17 @@ export function useFileAnnotations({ path, source }: PluginFileOpenerProps) {
       ? null
       : {
           add: (target: FileTarget, text: string) => comment(sdk, composer, threadId, { ...target, text, messageSeq: null, file: path }),
-          update: (id: string, text: string) => updateComment(sdk, threadId, id, text),
+          update: (id: string, text: string) => update(sdk, threadId, id, { text }),
           remove: (id: string) => uncomment(sdk, composer, threadId, id),
         };
-  return { annotations: onFile, actions };
+  return { annotations: onFile, actions, threadId };
+}
+
+/** Read a linked file on the machine its thread runs on; with no thread, bb reads on its own machine. */
+export async function readLinked(sdk: PluginBrowserBbSdk, threadId: string | null, path: string): Promise<ThreadFile> {
+  const environmentId = threadId === null ? null : (await sdk.threads.get({ threadId })).environmentId;
+  const hostId = environmentId === null ? undefined : (await sdk.environments.get({ environmentId })).hostId;
+  return sdk.files.read({ path, hostId });
 }
 
 export type ThreadFile = { content: string; contentEncoding: "base64" | "utf8"; mimeType?: string; sizeBytes: number };

@@ -55,7 +55,8 @@ export function ImageFile(props: PluginFileOpenerProps) {
       <div className="p-4">
         <div
           ref={box}
-          className="relative inline-block cursor-crosshair select-none"
+          // A finger draws too, so it does not scroll here; two fingers still zoom.
+          className="relative inline-block touch-pinch-zoom cursor-crosshair select-none"
           onPointerDown={(event) => {
             if (actions === null || event.button !== 0) return;
             event.currentTarget.setPointerCapture(event.pointerId);
@@ -64,6 +65,10 @@ export function ImageFile(props: PluginFileOpenerProps) {
             setDraft(null);
           }}
           onPointerMove={(event) => start && setDraft(regionTo(point(event)))}
+          onPointerCancel={() => {
+            setStart(null);
+            setDraft(null);
+          }}
           onPointerUp={(event) => {
             if (!start) return;
             const region = regionTo(point(event));
@@ -73,7 +78,7 @@ export function ImageFile(props: PluginFileOpenerProps) {
             setPending({ anchor: { left: event.clientX, top: event.clientY + 6 }, target: { quote: describeRegion(region), region } });
           }}
         >
-          <img src={src} alt={props.path} className="block max-w-full" draggable={false} />
+          <img src={src} alt={props.path} className="block max-w-full pointer-coarse:max-h-[70dvh]" draggable={false} />
           {annotations.map((annotation, index) =>
             annotation.region ? (
               <div

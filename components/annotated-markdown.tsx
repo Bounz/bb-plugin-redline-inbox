@@ -10,11 +10,14 @@ import { HIGHLIGHT_NAME, highlightCss, paintDraft, paintQuotes, quoteOccurrence,
 
 export function AnnotatedMarkdown({
   content,
+  threadId,
   annotations,
   actions,
   className,
 }: {
   content: string;
+  /** The thread the file was opened in: its links are read on that thread's machine. */
+  threadId: string | null;
   annotations: Annotation[];
   /** Null when there is nowhere to keep annotations: the text is read-only then. */
   actions: AnnotationActions | null;
@@ -89,7 +92,7 @@ export function AnnotatedMarkdown({
   const onMouseUp = (event: MouseEvent) => {
     if (actions === null || !body.current) return;
     const next = selected();
-    if (next) return setPending(next);
+    if (next) return setPending((now) => (now?.writing ? now : next));
     const index = rangeIndexAt(ranges.current, event.clientX, event.clientY);
     if (index >= 0) setPending({ anchor: { left: event.clientX, top: event.clientY + 12 }, annotation: annotations[index] });
     else setPending(afterClickAway);
@@ -101,6 +104,7 @@ export function AnnotatedMarkdown({
       <div
         ref={body}
         data-inbox-text=""
+        data-inbox-thread={threadId ?? undefined}
         className={`${className ?? ""} ${overAnnotation ? "cursor-pointer" : ""}`}
         onMouseUp={onMouseUp}
         onMouseMove={(event) => setOverAnnotation(rangeIndexAt(ranges.current, event.clientX, event.clientY) >= 0)}

@@ -13,7 +13,6 @@ import {
 import {
   ANNOTATIONS_CHANGED,
   LIKE_TEXT,
-  ANNOTATIONS_KEY,
   MENTION_PROVIDER,
   parsePillId,
   pillId,
@@ -21,35 +20,20 @@ import {
   readAnnotations,
   readReplaced,
   type Annotation,
+  type NewAnnotation,
+  type ReplacedQuestion,
 } from "@/lib/feedback";
+import { annotationContract, type AnnotationPatch } from "@/lib/rpc";
 import { COMMENT_PILL_ICON, THUMBS_UP_ICON } from "@/components/inbox-icons";
 
 export { describeRegion, LIKE_TEXT, type Annotation, type Region } from "@/lib/feedback";
-
-// Writes in this window tell every reader here to read again; the server
-// announces its own writes (a pill sent) on ANNOTATIONS_CHANGED.
-const listeners = new Set<(threadId: string) => void>();
-const announce = (threadId: string) => listeners.forEach((listener) => listener(threadId));
 
 export async function readThreadAnnotations(sdk: PluginBrowserBbSdk, threadId: string): Promise<Annotation[]> {
   return readAnnotations(await sdk.threads.getPluginMetadata({ threadId }));
 }
 
-// Each change reads the whole list and writes it back, so two changes at once
-// (a blur in one card and a click in the next) must not overlap, or the later
-// write drops the earlier one. One queue per thread runs them in turn.
-const queues = new Map<string, Promise<unknown>>();
-
-function change(sdk: PluginBrowserBbSdk, threadId: string, edit: (list: Annotation[]) => Annotation[]): Promise<void> {
-  const run = async () => {
-    const list = edit(await readThreadAnnotations(sdk, threadId));
-    await sdk.threads.updatePluginMetadata({ threadId, set: { [ANNOTATIONS_KEY]: list } });
-    announce(threadId);
-  };
-  const next = (queues.get(threadId) ?? Promise.resolve()).then(run, run);
-  queues.set(threadId, next);
-  return next;
-}
+/** The plugin's id: bb's build puts it here. A pill's icon is looked up under it. */
+declare const __BB_PLUGIN_ID__: string;
 
 /** The annotation id of one of this plugin's pills in a thread's draft, or null. */
 function pillAnnotation(mention: ComposerMention, threadId: string): string | null {
@@ -74,9 +58,6 @@ export function useThreadComposer(threadId: string | null): PluginComposerApi | 
   return composers.find((composer) => composer.scope.kind === "thread" && composer.scope.threadId === threadId) ?? null;
 }
 
-/** The plugin's id: bb's build puts it here. A pill's icon is looked up under it. */
-declare const __BB_PLUGIN_ID__: string;
-
 /** A pill's text and icon when they are not the annotation's own (see pillLabel and pillIcon). */
 export type PillLook = { label: string; icon: string };
 
@@ -88,11 +69,15 @@ export async function comment(
   sdk: PluginBrowserBbSdk,
   composer: PluginComposerApi,
   threadId: string,
-  input: Omit<Annotation, "id" | "createdAt" | "sentAt">,
+  input: NewAnnotation,
   look?: PillLook,
 ): Promise<Annotation> {
-  const annotation: Annotation = { ...input, id: crypto.randomUUID(), createdAt: Date.now() };
-  await change(sdk, threadId, (list) => [...list, annotation]);
+  const annotation = await sdk.plugins.callRpc({
+    pluginId: __BB_PLUGIN_ID__,
+    method: "add",
+    input: { threadId, annotation: input },
+    outputSchema: annotationContract.add.output,
+  });
   const id = pillId(threadId, annotation.id);
   const lead = composer.draft.text === "" || /\s$/.test(composer.draft.text) ? [] : [" "];
   // Only a full mention carries an icon; insert places it, so its range is a stub.
@@ -120,18 +105,14 @@ export function restyle(composer: PluginComposerApi, threadId: string, id: strin
   }));
 }
 
-/** Change an answer's picks and own text; its pill stays as it is. */
-export async function updateAnswer(sdk: PluginBrowserBbSdk, threadId: string, id: string, patch: Pick<Annotation, "picks" | "text" | "skipped">) {
-  await change(sdk, threadId, (list) => list.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+/** Change an annotation's comment, or an answer's picks and own text; its pill stays as it is. */
+export async function update(sdk: PluginBrowserBbSdk, threadId: string, id: string, patch: AnnotationPatch) {
+  await sdk.plugins.callRpc({ pluginId: __BB_PLUGIN_ID__, method: "update", outputSchema: annotationContract.update.output, input: { threadId, id, patch } });
 }
 
-/** Change an annotation's comment; its pill stays as it is. */
-export async function updateComment(sdk: PluginBrowserBbSdk, threadId: string, id: string, text: string) {
-  await change(sdk, threadId, (list) => list.map((item) => (item.id === id ? { ...item, text } : item)));
-}
-
-/** Take an annotation out: its pill and the space after it leave the draft, and the thread forgets it. */
+/** Take an annotation out: the thread forgets it, then its pill and the space after it leave the draft. */
 export async function uncomment(sdk: PluginBrowserBbSdk, composer: PluginComposerApi | null, threadId: string, id: string) {
+  await sdk.plugins.callRpc({ pluginId: __BB_PLUGIN_ID__, method: "remove", outputSchema: annotationContract.remove.output, input: { threadId, id } });
   composer?.replace((current) => {
     const target = current.mentions.find((mention) => pillAnnotation(mention, threadId) === id);
     if (!target) return current;
@@ -144,35 +125,20 @@ export async function uncomment(sdk: PluginBrowserBbSdk, composer: PluginCompose
         .map((mention) => (mention.from >= end ? { ...mention, from: mention.from - removed, to: mention.to - removed } : mention)),
     };
   });
-  await change(sdk, threadId, (list) => list.filter((item) => item.id !== id));
-}
-
-/** Calls back on any change of this thread's annotations: a write in this window, or a send seen by the server. */
-export function useAnnotationsChange(threadId: string | null, onChange: () => void) {
-  useEffect(() => {
-    const listener = (changed: string) => changed === threadId && onChange();
-    listeners.add(listener);
-    return () => void listeners.delete(listener);
-  }, [threadId, onChange]);
-  useRealtime(ANNOTATIONS_CHANGED, (payload) => payload === threadId && onChange());
 }
 
 /** Calls back on a change of any thread's annotations, with that thread's id. */
-export function useAnyAnnotationsChange(onChange: (threadId: string) => void) {
-  useEffect(() => {
-    listeners.add(onChange);
-    return () => void listeners.delete(onChange);
-  }, [onChange]);
+export function useAnnotationsChange(onChange: (threadId: string) => void) {
   useRealtime(ANNOTATIONS_CHANGED, (payload) => typeof payload === "string" && onChange(payload));
 }
 
 /**
  * Every annotation the thread keeps, waiting or sent, null while loading; and
- * the questions a later question block replaced.
+ * the questions asked again later.
  */
 export function useAnnotations(sdk: PluginBrowserBbSdk, threadId: string | null) {
   const [list, setList] = useState<Annotation[] | null>(null);
-  const [replaced, setReplaced] = useState<string[]>([]);
+  const [replaced, setReplaced] = useState<ReplacedQuestion[]>([]);
   const [error, setError] = useState<string | null>(null);
   const refetch = useCallback(() => {
     if (threadId === null) return setList([]);
@@ -180,12 +146,13 @@ export function useAnnotations(sdk: PluginBrowserBbSdk, threadId: string | null)
       (metadata) => {
         setList(readAnnotations(metadata));
         setReplaced(readReplaced(metadata));
+        setError(null);
       },
       (cause) => setError(String(cause)),
     );
   }, [sdk, threadId]);
   useEffect(refetch, [refetch]);
-  useAnnotationsChange(threadId, refetch);
+  useAnnotationsChange((changed) => changed === threadId && refetch());
   return { list, replaced, error };
 }
 

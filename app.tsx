@@ -18,7 +18,7 @@ import { QUESTION_LANGUAGE, QUESTION_MULTI_LANGUAGE } from "@/lib/question";
 import { AGENT_TEXT, locateSelection, TimelineHighlights } from "@/components/timeline-highlights";
 import { ANSWER_ICON, AnswerIcon, COPY_ICON, CopyIcon, SKIP_ICON, SkipIcon, COMMENT_ICON, COMMENT_PILL_ICON, CommentIcon, CommentPillIcon, INBOX_ICON, InboxTrayIcon, THUMBS_UP_ICON, ThumbsUpIcon } from "@/components/inbox-icons";
 import { DRAFT_CSS, paintDraft, selectionCss } from "@/lib/highlight";
-import { comment, LIKE_TEXT, uncomment, updateComment, useThreadComposer } from "@/lib/annotations";
+import { comment, LIKE_TEXT, uncomment, update, useThreadComposer } from "@/lib/annotations";
 import { copyText } from "@/lib/copy";
 import { openMessageComment, useMessageComment } from "@/lib/message-comment";
 import { hideNativeAddToChat } from "@/lib/native-add-to-chat";
@@ -82,14 +82,11 @@ function likeSelection({ message, sdk, composer }: ExperimentalMessageActionSele
     run: async () => {
       if (composer === null) return void toast.error("Open the thread's composer to comment.");
       const { quote, rowId, occurrence } = selectedQuote();
-      await comment(sdk, composer, message.threadId, {
-        text: LIKE_TEXT,
-        messageSeq: message.experimental_messageSeq,
-        quote,
-        rowId,
-        occurrence,
-      });
-      window.getSelection()?.removeAllRanges();
+      const like = { text: LIKE_TEXT, messageSeq: message.experimental_messageSeq, quote, rowId, occurrence };
+      await comment(sdk, composer, message.threadId, like).then(
+        () => window.getSelection()?.removeAllRanges(),
+        (cause) => toast.error(String(cause)),
+      );
     },
   };
 }
@@ -120,12 +117,12 @@ function MessageCommentOverlay() {
       quote={annotation?.quote ?? target?.quote}
       initial={annotation}
       onCancel={close}
-      onDelete={annotation && (() => void uncomment(sdk, composer, threadId, annotation.id).then(close))}
-      onSubmit={(text) => {
+      onDelete={annotation && (() => uncomment(sdk, composer, threadId, annotation.id).then(close))}
+      onSubmit={async (text) => {
+        if (annotation) await update(sdk, threadId, annotation.id, { text });
+        else if (composer === null) throw new Error("Open the thread's composer to comment.");
+        else await comment(sdk, composer, threadId, { text, ...target });
         close();
-        if (annotation) return void updateComment(sdk, threadId, annotation.id, text);
-        if (composer === null) return void toast.error("Open the thread's composer to comment.");
-        void comment(sdk, composer, threadId, { text, ...target });
       }}
     />
   );

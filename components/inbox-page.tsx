@@ -3,6 +3,7 @@
 // asks you something) in bb's left column, and the chosen thread beside it. Read state and archive are bb's own; the page
 // keeps nothing of its own.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import {
   experimental_usePluginId,
   experimental_useSidebarThreads,
@@ -17,51 +18,37 @@ import { Button } from "@/components/ui/button";
 import { useIsCompactViewport } from "@/components/ui/hooks/use-compact-viewport";
 import { Icon } from "@/components/ui/icon";
 import { useBacklogQuestions } from "@/lib/backlog";
-import { questionsIn } from "@/lib/question";
-import { useAnyAnnotationsChange } from "@/lib/annotations";
+import { useAnnotationsChange } from "@/lib/annotations";
 import { openQuestions, readAnnotations, readQuestions, type Annotation, type AskedQuestion } from "@/lib/feedback";
 
 /** The page's path under /plugins/<pluginId>/; a thread id after it opens that thread. */
 export const INBOX_PATH = "inbox";
 
 /**
- * Each thread's last agent reply, shared by the page and the nav badge, so
- * the two do not read it twice. Read again when the thread's status changes:
- * a turn that ends leaves a new reply.
+ * Each thread's last agent reply, kept while the page of bb is open. Read for
+ * the rows on screen only, and again when the thread's status changes: a turn
+ * that ends leaves a new reply.
  */
 const replies = new Map<string, { at: number; text: string | null }>();
-const reading = new Set<string>();
-/** Every mounted reader of `replies`, told when one arrives: whoever read it, all of them show it. */
-const readers = new Set<() => void>();
 
-function useReplies(threads: readonly PluginSidebarThread[]) {
+function useReply(thread: PluginSidebarThread, onScreen: boolean) {
   const sdk = useSdk();
   const [, rerender] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const { id: threadId, experimental_statusChangedAt: at } = thread;
+  const due = onScreen && !isRunning(thread) && replies.get(threadId)?.at !== at;
   useEffect(() => {
-    const update = () => rerender((value) => value + 1);
-    readers.add(update);
-    return () => void readers.delete(update);
-  }, []);
-  const due = threads
-    .filter((thread) => replies.get(thread.id)?.at !== thread.experimental_statusChangedAt)
-    .map((thread) => `${thread.id}@${thread.experimental_statusChangedAt}`)
-    .join(",");
-  useEffect(() => {
-    for (const entry of due === "" ? [] : due.split(",")) {
-      const [threadId, at] = entry.split("@");
-      if (reading.has(entry)) continue;
-      reading.add(entry);
-      sdk.threads
-        .output({ threadId })
-        .then(({ output }) => replies.set(threadId, { at: Number(at), text: output }))
-        .catch(() => replies.set(threadId, { at: Number(at), text: null }))
-        .finally(() => {
-          reading.delete(entry);
-          readers.forEach((update) => update());
-        });
-    }
-  }, [sdk, due]);
-  return (threadId: string) => replies.get(threadId)?.text ?? null;
+    if (!due) return;
+    sdk.threads.output({ threadId }).then(
+      ({ output }) => {
+        replies.set(threadId, { at, text: output });
+        setError(null);
+        rerender((value) => value + 1);
+      },
+      (cause) => setError(String(cause)),
+    );
+  }, [sdk, due, threadId, at]);
+  return { text: replies.get(threadId)?.text ?? null, error };
 }
 
 /** Threads the page lists: bb's active, visible threads. */
@@ -72,25 +59,34 @@ function useInboxThreads() {
 
 const isRunning = (thread: PluginSidebarThread) => thread.status !== "idle" && thread.status !== "error";
 
+/** bb reads the metadata of at most this many threads in one call. */
+const METADATA_BATCH = 200;
+
 /** What the plugin keeps on each thread about questions: the ones asked, and the annotations that answer them. */
 function useQuestionState(threadIds: readonly string[]) {
   const sdk = useSdk();
   const pluginId = experimental_usePluginId();
   const [state, setState] = useState<Record<string, { asked: AskedQuestion[]; annotations: Annotation[] }>>({});
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(
+    async (ids: string[]) => {
+      try {
+        for (let start = 0; start < ids.length; start += METADATA_BATCH) {
+          const { threads } = await sdk.threads.experimental_listPluginMetadata({ pluginId, threadIds: ids.slice(start, start + METADATA_BATCH) });
+          const read = threads.map(({ threadId, metadata }) => [threadId, { asked: readQuestions(metadata), annotations: readAnnotations(metadata) }]);
+          setState((now) => ({ ...now, ...Object.fromEntries(read) }));
+        }
+        setError(null);
+      } catch (cause) {
+        setError(String(cause));
+      }
+    },
+    [sdk, pluginId],
+  );
   const ids = threadIds.join(",");
-  const load = useCallback(() => {
-    if (ids === "") return;
-    sdk.threads.experimental_listPluginMetadata({ pluginId, threadIds: ids.split(",") }).then(({ threads }) =>
-      setState(
-        Object.fromEntries(
-          threads.map(({ threadId, metadata }) => [threadId, { asked: readQuestions(metadata), annotations: readAnnotations(metadata) }]),
-        ),
-      ),
-    );
-  }, [sdk, pluginId, ids]);
-  useEffect(load, [load]);
-  useAnyAnnotationsChange(load);
-  return (threadId: string) => state[threadId] ?? { asked: [], annotations: [] };
+  useEffect(() => void load(ids === "" ? [] : ids.split(",")), [load, ids]);
+  useAnnotationsChange((threadId) => threadIds.includes(threadId) && void load([threadId]));
+  return { stateOf: (threadId: string) => state[threadId] ?? { asked: [], annotations: [] }, error };
 }
 
 /**
@@ -98,36 +94,22 @@ function useQuestionState(threadIds: readonly string[]) {
  * skipped. `asking` counts those of the last turn while the agent is not at
  * work, plus a question waiting on the Agent Backlog board: they keep
  * the thread waiting. `unanswered` counts every open question of the thread,
- * older replies' too, for the row's question mark. bb gives the reply's text,
- * not its id, so an answer finds its question by the question's text.
+ * older turns' too, for the row's question mark.
  */
 function useAsking(threads: readonly PluginSidebarThread[]) {
-  const replyOf = useReplies(threads);
-  const stateOf = useQuestionState(threads.map((thread) => thread.id));
+  const { stateOf, error } = useQuestionState(threads.map((thread) => thread.id));
   const onBoard = new Set(useBacklogQuestions().questions.map((question) => question.threadId));
   const open = (thread: PluginSidebarThread) => {
     const { asked, annotations } = stateOf(thread.id);
-    // The last reply's questions count even before the server kept them (a reply from before it kept any).
-    // Those of a turn that ended with the thread's last change are of the last turn, even when the agent wrote on after them.
-    const last = isRunning(thread)
-      ? []
-      : [
-          ...new Set([
-            ...questionsIn(replyOf(thread.id) ?? ""),
-            ...asked.filter(({ turnEndedAt }) => (turnEndedAt ?? 0) >= thread.experimental_statusChangedAt).map(({ question }) => question),
-          ]),
-        ];
-    const unkept = last.filter((question) => !asked.some((item) => item.question === question));
-    const all = [...asked, ...unkept.map((question) => ({ question, at: thread.experimental_statusChangedAt - 1 }))];
-    return { open: openQuestions(all, annotations).map(({ question }) => question), last };
+    return openQuestions(asked, annotations);
   };
   const extra = (thread: PluginSidebarThread) => (onBoard.has(thread.id) ? 1 : 0);
-  const asking = (thread: PluginSidebarThread) => {
-    const { open: list, last } = open(thread);
-    return list.filter((question) => last.includes(question)).length + extra(thread);
-  };
-  const unanswered = (thread: PluginSidebarThread) => open(thread).open.length + extra(thread);
-  return { replyOf, asking, unanswered };
+  // The server sees a turn end after bb changes the thread's status.
+  const ofLastTurn = (thread: PluginSidebarThread, { at, turnEndedAt }: AskedQuestion) =>
+    !isRunning(thread) && (turnEndedAt ?? at) >= thread.experimental_statusChangedAt;
+  const asking = (thread: PluginSidebarThread) => open(thread).filter((question) => ofLastTurn(thread, question)).length + extra(thread);
+  const unanswered = (thread: PluginSidebarThread) => open(thread).length + extra(thread);
+  return { asking, unanswered, error };
 }
 
 /** How many threads ask the user something: the nav badge. */
@@ -176,7 +158,6 @@ function AskTag({ count }: { count: number }) {
 function ThreadRow({
   thread,
   project,
-  reply,
   asks,
   selected,
   quiet,
@@ -186,7 +167,6 @@ function ThreadRow({
 }: {
   thread: PluginSidebarThread;
   project: string | null;
-  reply: string | null;
   asks: number;
   selected: boolean;
   /** In the Quiet list: drawn paler, so what waits for the user stands out. */
@@ -197,9 +177,18 @@ function ThreadRow({
   onArchive: () => void;
 }) {
   const running = isRunning(thread);
+  const row = useRef<HTMLLIElement>(null);
+  const [onScreen, setOnScreen] = useState(false);
+  useEffect(() => {
+    const observer = new IntersectionObserver(([entry]) => setOnScreen(entry.isIntersecting));
+    observer.observe(row.current!);
+    return () => observer.disconnect();
+  }, []);
+  const { text: reply, error } = useReply(thread, onScreen);
   const text = running || reply === null ? "" : snippet(reply);
   return (
     <li
+      ref={row}
       className={`group/inbox-row relative cursor-pointer border-b border-border px-3 py-2.5 ${selected ? "bg-muted" : "hover:bg-muted/50"}`}
       onClick={onOpen}
     >
@@ -246,6 +235,7 @@ function ThreadRow({
         </p>
       )}
       {text && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{text}</p>}
+      {error && <p className="mt-1 line-clamp-2 text-xs text-destructive">Cannot read the last reply: {error}</p>}
     </li>
   );
 }
@@ -282,12 +272,12 @@ function InboxList({
 }: {
   selected: string | null;
   onOpen: (threadId: string) => void;
-  /** Called as the user archives a thread. */
+  /** Called once a thread is archived. */
   onArchived: (threadId: string) => void;
 }) {
   const sdk = useSdk();
   const { threads, projects, status } = useInboxThreads();
-  const { replyOf, asking, unanswered } = useAsking(threads);
+  const { asking, unanswered, error } = useAsking(threads);
   const projectName = new Map(projects.map((project) => [project.id, project.isPersonal ? null : project.name]));
 
   // The open thread that waits: it stays in "Waiting for you" while open.
@@ -315,6 +305,7 @@ function InboxList({
     <>
         {status === "loading" && <p className="p-3 text-sm text-muted-foreground">Loading…</p>}
         {status === "error" && <p className="p-3 text-sm text-destructive">Cannot read the threads</p>}
+        {error && <p className="p-3 text-sm text-destructive">Cannot read which questions wait: {error}</p>}
           {[
             { title: "Waiting for you", list: waiting },
             { title: "Quiet", list: quiet },
@@ -343,16 +334,17 @@ function InboxList({
                     key={thread.id}
                     thread={thread}
                     project={projectName.get(thread.projectId) ?? null}
-                    reply={replyOf(thread.id)}
                     asks={unanswered(thread)}
                     selected={thread.id === selected}
                     quiet={title === "Quiet"}
                     onOpen={() => openRow(thread)}
-                    onMarkRead={thread.isUnread ? () => void sdk.threads.markRead({ threadId: thread.id }) : null}
-                    onArchive={() => {
-                      onArchived(thread.id);
-                      void sdk.threads.archive({ threadId: thread.id });
-                    }}
+                    onMarkRead={thread.isUnread ? () => void sdk.threads.markRead({ threadId: thread.id }).catch((cause) => toast.error(String(cause))) : null}
+                    onArchive={() =>
+                      sdk.threads.archive({ threadId: thread.id }).then(
+                        () => onArchived(thread.id),
+                        (cause) => toast.error(String(cause)),
+                      )
+                    }
                   />
                 ))}
               </ul>

@@ -3,6 +3,7 @@
 // follows the inline-comments plugin: a borderless field with bb's voice
 // input, and a bar under it.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { experimental_VoiceInputTextarea as VoiceInputTextarea } from "@get-bb/plugin-sdk/app";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -28,18 +29,26 @@ export function AnnotatePopover({
   quote?: string;
   /** An existing annotation to edit; absent for a new one. */
   initial?: Pick<Annotation, "text">;
-  onSubmit: (text: string) => void;
-  onDelete?: () => void;
+  /** Saves the comment and closes the box; when it fails, the box stays open with its text. */
+  onSubmit: (text: string) => Promise<void>;
+  onDelete?: () => Promise<void>;
   onCancel: () => void;
 }) {
   const [text, setText] = useState(initial?.text ?? "");
   const [recording, setRecording] = useState(false);
+  const [saving, setSaving] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
   const editing = initial !== undefined;
-  const canSubmit = !recording && text.trim() !== "" && (!editing || text !== initial.text);
-  const submit = () => canSubmit && onSubmit(text.trim());
+  const canSubmit = !recording && !saving && text.trim() !== "" && (!editing || text !== initial.text);
+  const run = (work: () => Promise<void>) => {
+    setSaving(true);
+    work()
+      .catch((cause) => toast.error(String(cause)))
+      .finally(() => setSaving(false));
+  };
+  const submit = () => canSubmit && run(() => onSubmit(text.trim()));
 
   // Keep the box on screen: its size is known only once it is drawn.
   useLayoutEffect(() => {
@@ -122,9 +131,9 @@ export function AnnotatePopover({
             type="button"
             size="sm"
             variant="ghost"
-            disabled={recording}
+            disabled={recording || saving}
             className="h-7 gap-1.5 px-2 text-destructive hover:text-destructive"
-            onClick={onDelete}
+            onClick={() => run(onDelete)}
           >
             <Icon name="Trash2" className="size-3.5" aria-hidden />
             Delete

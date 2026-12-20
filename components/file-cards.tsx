@@ -8,7 +8,8 @@
 // bb's. If bb changes its markup, the cards go back to plain links.
 import { useEffect } from "react";
 import { useSdk } from "@get-bb/plugin-sdk/app";
-import { dataUrl, IMAGE_EXTENSIONS } from "@/lib/files";
+import { threadOfLink } from "@/components/timeline-highlights";
+import { dataUrl, IMAGE_EXTENSIONS, readLinked } from "@/lib/files";
 
 const LINK = '[data-message-column="assistant"] a[href^="file:///"]';
 const CARD = "data-inbox-file";
@@ -18,10 +19,28 @@ const PICTURE = "--inbox-file-picture";
 const KINDS: Record<string, string> = { md: "Markdown", htm: "HTML", txt: "Text", jpg: "JPEG" };
 const CODE = ["html", "htm", "js", "ts", "tsx", "jsx", "css", "json", "py", "sh", "yml", "yaml"];
 
+/** The files the plugin opens itself. Only these are read for their size: bb gives a size only with the whole file, and an archive or a video can be huge. */
+const READ = ["html", "htm", "md", "markdown", ...IMAGE_EXTENSIONS];
+
 function size(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+const THUMBNAIL = 108;
+
+/** A picture cut to the card's small square, at three times its size for sharp screens: the card does not hold the whole file. */
+async function thumbnail(src: string): Promise<string> {
+  const image = new Image();
+  image.src = src;
+  await image.decode();
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = THUMBNAIL;
+  const scale = THUMBNAIL / Math.min(image.naturalWidth, image.naturalHeight);
+  const [width, height] = [image.naturalWidth * scale, image.naturalHeight * scale];
+  canvas.getContext("2d")!.drawImage(image, (THUMBNAIL - width) / 2, (THUMBNAIL - height) / 2, width, height);
+  return canvas.toDataURL();
 }
 
 /** The file a link hands over, or null: not alone in its paragraph or list item, a folder, or a line of a file. */
@@ -77,17 +96,34 @@ export function FileCards() {
       link.removeAttribute(DETAIL);
       link.style.removeProperty(PICTURE);
     };
+    // What each message's link showed: bb draws a message anew when it scrolls
+    // back into view, and the file is not read again for it.
+    const details = new Map<string, Promise<{ bytes: number; picture: string | null }>>();
+    const read = (link: HTMLAnchorElement, path: string, picture: boolean) => {
+      const key = `${link.closest("[data-timeline-row-id]")?.getAttribute("data-timeline-row-id")} ${path}`;
+      let detail = details.get(key);
+      if (!detail) {
+        detail = readLinked(sdk, threadOfLink(link), path).then(async (file) => ({
+          bytes: file.sizeBytes,
+          picture: picture ? await thumbnail(dataUrl(file)) : null,
+        }));
+        details.set(key, detail);
+        detail.catch(() => details.delete(key));
+      }
+      return detail;
+    };
     const mark = (link: HTMLAnchorElement, path: string, extension: string) => {
       marked.set(link, path);
       const kind = KINDS[extension] ?? extension.toUpperCase();
       link.setAttribute(CARD, CODE.includes(extension) ? "code" : "text");
       link.setAttribute(DETAIL, kind);
-      sdk.files.read({ path }).then(
-        (file) => {
+      if (!READ.includes(extension)) return;
+      read(link, path, IMAGE_EXTENSIONS.includes(extension)).then(
+        ({ bytes, picture }) => {
           if (marked.get(link) !== path) return;
-          link.setAttribute(DETAIL, `${kind}, ${size(file.sizeBytes)}`);
-          if (!IMAGE_EXTENSIONS.includes(extension)) return;
-          link.style.setProperty(PICTURE, `url("${dataUrl(file)}")`);
+          link.setAttribute(DETAIL, `${kind}, ${size(bytes)}`);
+          if (picture === null) return;
+          link.style.setProperty(PICTURE, `url("${picture}")`);
           link.setAttribute(CARD, "picture");
         },
         (cause) => marked.get(link) === path && link.setAttribute(DETAIL, `${kind}, cannot read it: ${String(cause)}`),

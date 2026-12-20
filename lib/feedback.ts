@@ -32,9 +32,14 @@ export type Annotation = {
   action?: boolean;
   text: string;
   createdAt: number;
+  /** The queued message its pill waits in; absent while it is in the draft and once it is sent. */
+  queuedIn?: string;
   /** When its pill went to the agent; absent while it waits. */
   sentAt?: number;
 };
+
+/** What the browser says of a new annotation; the server gives it its id and time. */
+export type NewAnnotation = Omit<Annotation, "id" | "createdAt" | "queuedIn" | "sentAt">;
 
 export type Region = { x: number; y: number; w: number; h: number };
 
@@ -46,8 +51,8 @@ export const ANNOTATIONS_CHANGED = "annotations-changed";
 /**
  * The questions the agent asked in the thread, from every reply: the
  * question's text, when the agent wrote it, and when the server saw that turn
- * end (absent on questions kept by older versions). The server adds them; an
- * answer given after the question was written answers it.
+ * end (older versions kept that time as `at`). The server adds them; an answer
+ * sent after the question was written answers it.
  */
 export const QUESTIONS_KEY = "questions";
 export type AskedQuestion = { question: string; at: number; turnEndedAt?: number };
@@ -58,14 +63,18 @@ export function readQuestions(metadata: Record<string, unknown>): AskedQuestion[
 }
 
 /**
- * The questions a later question block replaced with its `Replaces:` line, by
- * their text. Their cards close unanswered; asking one again takes it off.
+ * The questions asked again later, in other words (a `Replaces:` line) or in
+ * the same ones. Their unanswered cards close; when the words are the same,
+ * the cards of the turn that asked last stay open. Older versions kept only
+ * the question's text.
  */
 export const REPLACED_KEY = "replacedQuestions";
+export type ReplacedQuestion = { question: string; openTurn?: string };
 
-export function readReplaced(metadata: Record<string, unknown>): string[] {
+export function readReplaced(metadata: Record<string, unknown>): ReplacedQuestion[] {
   const replaced = metadata[REPLACED_KEY];
-  return Array.isArray(replaced) ? (replaced as string[]) : [];
+  if (!Array.isArray(replaced)) return [];
+  return (replaced as (string | ReplacedQuestion)[]).map((item) => (typeof item === "string" ? { question: item } : item));
 }
 
 /**
@@ -75,9 +84,20 @@ export function readReplaced(metadata: Record<string, unknown>): string[] {
  */
 export function openQuestions(asked: readonly AskedQuestion[], annotations: readonly Annotation[]): AskedQuestion[] {
   return asked.filter(
-    ({ question, at }) => !annotations.some((annotation) => annotation.card && annotation.question === question && annotation.createdAt > at && annotation.sentAt !== undefined),
+    ({ question, at }) => !annotations.some((annotation) => annotation.card && annotation.question === question && annotation.sentAt !== undefined && annotation.sentAt > at),
   );
 }
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * The annotations worth keeping. A card's answer stays, as the card shows it.
+ * A sent comment stays a week, so that a message edited after it was sent
+ * still finds it. One never sent stays a month: its pill may wait in a draft
+ * on another device, and nothing tells the server when a pill is deleted.
+ */
+export const worthKeeping = (annotation: Annotation, now: number) =>
+  annotation.queuedIn !== undefined || (annotation.sentAt === undefined ? now - annotation.createdAt < 30 * DAY : annotation.card !== undefined || now - annotation.sentAt < 7 * DAY);
 
 export function readAnnotations(metadata: Record<string, unknown>): Annotation[] {
   const annotations = metadata[ANNOTATIONS_KEY];

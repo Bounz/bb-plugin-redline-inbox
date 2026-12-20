@@ -4,7 +4,8 @@
 // <a href="file:///…">; this watches the page for one under the pointer.
 import { useEffect, useState } from "react";
 import { useSdk } from "@get-bb/plugin-sdk/app";
-import { IMAGE_EXTENSIONS } from "@/lib/files";
+import { threadOfLink } from "@/components/timeline-highlights";
+import { IMAGE_EXTENSIONS, readLinked } from "@/lib/files";
 
 const DELAY = 300;
 const WIDTH = 280;
@@ -52,10 +53,12 @@ export function LinkPreview() {
         const left = Math.max(8, Math.min(box.left, window.innerWidth - WIDTH - 8));
         const place = below ? { left, top: box.bottom + 6 } : { left, bottom: window.innerHeight - box.top + 6 };
         setShown({ path, place, src: null, error: null });
-        if (!sources.has(path)) {
+        const threadId = threadOfLink(link);
+        const key = `${threadId} ${path}`;
+        if (!sources.has(key)) {
           sources.set(
-            path,
-            sdk.files.read({ path }).then((file) => {
+            key,
+            readLinked(sdk, threadId, path).then((file) => {
               const mime = file.mimeType ?? `image/${path.split(".").pop()}`;
               return file.contentEncoding === "base64"
                 ? `data:${mime};base64,${file.content}`
@@ -63,10 +66,10 @@ export function LinkPreview() {
             }),
           );
         }
-        sources.get(path)!.then(
+        sources.get(key)!.then(
           (src) => setShown((now) => (now?.path === path ? { ...now, src } : now)),
           (cause) => {
-            sources.delete(path);
+            sources.delete(key);
             setShown((now) => (now?.path === path ? { ...now, error: String(cause) } : now));
           },
         );

@@ -164,11 +164,11 @@ export function ActionView({
 }
 
 function Card({
-  threadId,
+  message,
   cardKey,
   action,
 }: {
-  threadId: string;
+  message: ExperimentalCodeFenceRendererProps["message"];
   cardKey: string;
   action: Action;
 }) {
@@ -181,12 +181,14 @@ function Card({
     recommended: [],
     replaces: [],
   };
-  const answer = useCardAnswer(threadId, cardKey, item, true);
+  const answer = useCardAnswer(message, cardKey, item, true);
   if (answer.loading)
     return <div className="h-24 animate-pulse rounded-2xl bg-muted" />;
   const done = answer.picked.has(DONE);
   const status = answer.closed
     ? "Asked again below"
+    : answer.queued
+      ? "In a queued message"
     : answer.locked
       ? answer.skipped
         ? "Skipped"
@@ -197,7 +199,9 @@ function Card({
         ? `${answer.pill} · in message`
         : answer.canAnswer
           ? "To do"
-          : "Open the thread's composer to answer";
+          : answer.error
+            ? ""
+            : "Open the thread's composer to answer";
   return (
     <ActionView
       cardKey={cardKey}
@@ -250,7 +254,7 @@ export function ActionCard({
   }
   return (
     <Card
-      threadId={message.threadId}
+      message={message}
       cardKey={answerKey(message.id, language, index)}
       action={action}
     />

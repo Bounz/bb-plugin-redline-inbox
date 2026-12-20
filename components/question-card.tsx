@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { experimental_ImageLightbox, Markdown, useSdk, type ExperimentalCodeFenceRendererProps } from "@get-bb/plugin-sdk/app";
 import { dataUrl, useThreadFile } from "@/lib/files";
-import { comment, pendingIds, restyle, uncomment, updateAnswer, useAnnotations, useThreadComposer } from "@/lib/annotations";
+import { comment, pendingIds, restyle, uncomment, update, useAnnotations, useThreadComposer } from "@/lib/annotations";
 import { ANSWER_ICON, SKIP_ICON } from "@/components/inbox-icons";
 import { pillId } from "@/lib/feedback";
 import { answerKey, parseQuestion, type Choice, type Question } from "@/lib/question";
@@ -59,14 +59,15 @@ const isEmpty = (answer: CardAnswer) => !answer.skipped && answer.picks.length =
  * The user's answer on one card: the picks and their own answer, kept as one
  * annotation with one pill ("Q1", "Q2": the card's place in its message) in the
  * thread's composer. The answer that waits is the one whose pill is in the
- * draft; once sent, the card shows what went and takes no more changes.
+ * draft; once it is in a queued message or sent, the card shows it and takes no
+ * more changes.
  *
  * A tap shows at once; the writes follow one at a time, and taps made while
  * one is on its way go as one write after it. The card keeps the id of the
  * annotation it made, so a tap before the thread is read again does not make
  * a second pill.
  */
-export function useCardAnswer(threadId: string, key: string, item: Question, action = false) {
+export function useCardAnswer({ threadId, turnId }: { threadId: string; turnId: string | null }, key: string, item: Question, action = false) {
   const sdk = useSdk();
   const { list, replaced, error } = useAnnotations(sdk, threadId);
   const composer = useThreadComposer(threadId);
@@ -76,12 +77,13 @@ export function useCardAnswer(threadId: string, key: string, item: Question, act
   const waiting = onCard.find((annotation) => waitingIds.has(annotation.id)) ?? null;
   const sent =
     [...onCard].reverse().find((annotation) => annotation.sentAt !== undefined && !waitingIds.has(annotation.id)) ?? null;
-  const shown = waiting ?? sent;
+  const queued = waiting === null && sent === null ? (onCard.find((annotation) => annotation.queuedIn !== undefined) ?? null) : null;
+  const shown = waiting ?? sent ?? queued;
   const stored: CardAnswer = { picks: shown?.picks ?? [], text: shown?.text ?? "", skipped: shown?.skipped === true };
   const storedKey = JSON.stringify(stored);
-  // A later question block asked it again: unanswered, it closes, unless an answer already waits.
-  const closed = waiting === null && sent === null && replaced.includes(item.question);
-  const locked = (waiting === null && sent !== null) || closed;
+  // Asked again later: unanswered, it closes, unless an answer already waits.
+  const closed = shown === null && replaced.some(({ question, openTurn }) => question === item.question && openTurn !== turnId);
+  const locked = (waiting === null && shown !== null) || closed;
 
   const [failure, setFailure] = useState<string | null>(null);
   // The answer as last tapped here; shown until the stored one catches up.
@@ -116,7 +118,7 @@ export function useCardAnswer(threadId: string, key: string, item: Question, act
     }
     const icon = answer.skipped ? SKIP_ICON : ANSWER_ICON;
     if (id !== null) {
-      await updateAnswer(sdk, threadId, id, answer);
+      await update(sdk, threadId, id, answer);
       restyle(draft, threadId, id, icon);
       return;
     }
@@ -131,7 +133,7 @@ export function useCardAnswer(threadId: string, key: string, item: Question, act
   };
 
   const change = (picks: string[], text: string, skipped = false) => {
-    if (composer === null || locked) return;
+    if (composer === null || list === null || locked) return;
     const answer = { picks, text, skipped };
     setLocal(answer);
     setFailure(null);
@@ -160,13 +162,15 @@ export function useCardAnswer(threadId: string, key: string, item: Question, act
   const { picks, text: ownAnswer, skipped } = local ?? stored;
 
   return {
-    loading: list === null,
+    loading: list === null && error === null,
     error: error ?? failure,
-    canAnswer: composer !== null,
+    canAnswer: composer !== null && list !== null,
     picked: new Set(picks),
     own: ownAnswer,
     locked,
     closed,
+    /** The answer is in a message that waits in bb's queue. */
+    queued: queued !== null,
     skipped,
     /** Skip the question, or take the skip back while it waits. A pick or an own answer also takes it back. */
     skip: () => change([], "", !skipped),
@@ -203,24 +207,26 @@ export function QuestionCard({ code, language, status, index, message, Original 
       </div>
     );
   }
-  return <Card threadId={message.threadId} answerId={answerKey(message.id, language, index)} item={item} />;
+  return <Card message={message} answerId={answerKey(message.id, language, index)} item={item} />;
 }
 
 /** The card's state at its top right, as in Plannotator Inbox. */
 function status(answer: ReturnType<typeof useCardAnswer>): string {
   if (answer.closed) return "Asked again below";
+  if (answer.queued) return "In a queued message";
   if (answer.locked) return answer.skipped ? "Skipped" : "Answered";
   if (answer.pill) return `${answer.pill} · ${answer.skipped ? "skip " : ""}in message`;
-  return answer.canAnswer ? "Open" : "Open the thread's composer to answer";
+  if (answer.canAnswer) return "Open";
+  return answer.error ? "" : "Open the thread's composer to answer";
 }
 
-function Card({ threadId, answerId, item }: { threadId: string; answerId: string; item: Question }) {
-  const answer = useCardAnswer(threadId, answerId, item);
+function Card({ message, answerId, item }: { message: ExperimentalCodeFenceRendererProps["message"]; answerId: string; item: Question }) {
+  const answer = useCardAnswer(message, answerId, item);
   if (answer.loading) return <div className="h-24 animate-pulse rounded-2xl bg-muted" />;
   return (
     <QuestionView
       cardKey={answerId}
-      threadId={threadId}
+      threadId={message.threadId}
       item={item}
       answer={{ ...answer, status: status(answer), done: answer.locked && !answer.skipped && !answer.closed }}
       footer={

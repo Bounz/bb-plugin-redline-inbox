@@ -1,6 +1,7 @@
 // What the file viewers open over annotatable text: on a new selection or drawn area,
 // the toolbar first and the comment box after "Comment"; on an existing
 // annotation, the comment box at once.
+import { toast } from "sonner";
 import { AnnotatePopover } from "@/components/annotate-popover";
 import { SelectionToolbar } from "@/components/selection-toolbar";
 import { LIKE_TEXT } from "@/lib/annotations";
@@ -30,8 +31,7 @@ function PendingPopover({ pending, actions, onWrite, onClose }: Props) {
         copyText={target.region ? undefined : target.quote}
         onComment={onWrite}
         onLike={() => {
-          void actions.add(target, LIKE_TEXT);
-          onClose();
+          actions.add(target, LIKE_TEXT).then(onClose, (cause) => toast.error(String(cause)));
         }}
         onClose={onClose}
       />
@@ -44,9 +44,9 @@ function PendingPopover({ pending, actions, onWrite, onClose }: Props) {
       quote={(annotation ?? target)?.region ? undefined : (annotation ?? target)?.quote}
       initial={annotation}
       onCancel={onClose}
-      onDelete={annotation && (() => void actions.remove(annotation.id).then(onClose))}
-      onSubmit={(text) => {
-        void (annotation ? actions.update(annotation.id, text) : actions.add(target, text));
+      onDelete={annotation && (() => actions.remove(annotation.id).then(onClose))}
+      onSubmit={async (text) => {
+        await (annotation ? actions.update(annotation.id, text) : actions.add(target, text));
         onClose();
       }}
     />
