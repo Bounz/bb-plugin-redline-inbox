@@ -5,15 +5,7 @@ import type { MouseEvent } from "react";
 import { useBbNavigate, type PluginFileOpenerProps } from "@get-bb/plugin-sdk/app";
 import { AnnotatedMarkdown } from "@/components/annotated-markdown";
 import { FileState, NoThreadNote } from "@/components/file-state";
-import { fileText, IMAGE_OPENER, useFile, useFileAnnotations } from "@/lib/files";
-
-/** The absolute path of a local picture bb's Markdown drew, or null. bb serves it from /threads/<id>/host-files/<path>. */
-function picturePath(target: EventTarget): string | null {
-  if (!(target instanceof HTMLImageElement)) return null;
-  const { origin, pathname } = new URL(target.src);
-  const path = /^\/api\/v1\/threads\/[^/]+\/host-files(\/.+)$/.exec(pathname)?.[1];
-  return origin === window.location.origin && path ? decodeURIComponent(path) : null;
-}
+import { fileText, IMAGE_OPENER, picturePath, useFile, useFileAnnotations } from "@/lib/files";
 
 export function MarkdownFile(props: PluginFileOpenerProps) {
   const navigate = useBbNavigate();

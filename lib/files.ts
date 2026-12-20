@@ -113,11 +113,23 @@ export function useFileAnnotations({ path, source }: PluginFileOpenerProps) {
   return { annotations: onFile, actions, threadId };
 }
 
+/** The absolute path of a local picture bb's Markdown drew, or null. bb serves it from /threads/<id>/host-files/<path>. */
+export function picturePath(target: EventTarget | null): string | null {
+  if (!(target instanceof HTMLImageElement)) return null;
+  const { origin, pathname } = new URL(target.src);
+  const path = /^\/api\/v1\/threads\/[^/]+\/host-files(\/.+)$/.exec(pathname)?.[1];
+  return origin === window.location.origin && path ? decodeURIComponent(path) : null;
+}
+
+/** The machine a thread runs on; undefined while it has no environment. */
+export async function hostOfThread(sdk: PluginBrowserBbSdk, threadId: string): Promise<string | undefined> {
+  const { environmentId } = await sdk.threads.get({ threadId });
+  return environmentId === null ? undefined : (await sdk.environments.get({ environmentId })).hostId;
+}
+
 /** Read a linked file on the machine its thread runs on; with no thread, bb reads on its own machine. */
 export async function readLinked(sdk: PluginBrowserBbSdk, threadId: string | null, path: string): Promise<ThreadFile> {
-  const environmentId = threadId === null ? null : (await sdk.threads.get({ threadId })).environmentId;
-  const hostId = environmentId === null ? undefined : (await sdk.environments.get({ environmentId })).hostId;
-  return sdk.files.read({ path, hostId });
+  return sdk.files.read({ path, hostId: threadId === null ? undefined : await hostOfThread(sdk, threadId) });
 }
 
 export type ThreadFile = { content: string; contentEncoding: "base64" | "utf8"; mimeType?: string; sizeBytes: number };

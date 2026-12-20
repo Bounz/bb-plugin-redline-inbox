@@ -12,6 +12,7 @@ import { QuestionCard } from "@/components/question-card";
 import { BacklogQuestionDetails, BacklogQuestionSummary, useBacklogQuestionVisible } from "@/components/backlog-question";
 import { INBOX_PATH, InboxPage, InboxSidebar, useAskingCount } from "@/components/inbox-page";
 import { FileCards } from "@/components/file-cards";
+import { MessagePictures } from "@/components/message-pictures";
 import { ActionCard } from "@/components/action-card";
 import { ACTION_LANGUAGE } from "@/lib/action";
 import { QUESTION_LANGUAGE, QUESTION_MULTI_LANGUAGE } from "@/lib/question";
@@ -187,6 +188,7 @@ export default definePluginApp((app) => {
     experimental_selectionItem: likeSelection,
   });
   app.slots.experimental_appOverlay({ id: "overlay", component: Overlay });
+  app.slots.experimental_messageMetadata({ id: "pictures", component: MessagePictures });
   app.slots.navPanel({
     id: INBOX_PANEL_ID,
     title: "Redline Inbox",
