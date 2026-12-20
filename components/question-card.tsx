@@ -1,0 +1,441 @@
+// A question block in an agent reply, drawn as a card in the timeline: the
+// question, each choice with its description and picture, and an "Other"
+// answer. Comments go on pieces of its text through bb's selection menu.
+// Nothing waits on it: the answer is one pill in the thread's composer and
+// goes to the agent with the user's next message.
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { experimental_ImageLightbox, Markdown, useSdk, type ExperimentalCodeFenceRendererProps } from "@get-bb/plugin-sdk/app";
+import { dataUrl, useThreadFile } from "@/lib/files";
+import { comment, pendingIds, restyle, uncomment, updateAnswer, useAnnotations, useThreadComposer } from "@/lib/annotations";
+import { ANSWER_ICON, SKIP_ICON } from "@/components/inbox-icons";
+import { pillId } from "@/lib/feedback";
+import { answerKey, parseQuestion, type Choice, type Question } from "@/lib/question";
+
+const ImageLightbox = experimental_ImageLightbox;
+
+/** A picture on the thread's machine as a data URL. */
+function useThreadImage(threadId: string, path: string) {
+  const { file } = useThreadFile(threadId, path);
+  if (file === null || "error" in file) return file;
+  return { src: dataUrl(file) };
+}
+
+function ChoiceImage({ threadId, path, label }: { threadId: string; path: string; label: string }) {
+  const image = useThreadImage(threadId, path);
+  const [open, setOpen] = useState(false);
+  if (image === null) return <div className="h-24 animate-pulse rounded-md bg-muted" />;
+  if ("error" in image)
+    return (
+      <p className="text-xs text-destructive">
+        Cannot show {path}: {image.error}
+      </p>
+    );
+  return (
+    <>
+      <button type="button" className="block" onClick={() => setOpen(true)} aria-label={`Enlarge the picture of ${label}`}>
+        <img src={image.src} alt={label} className="max-h-60 max-w-full rounded-md border border-border object-contain" />
+      </button>
+      <ImageLightbox title={label} isOpen={open} imageAlt={label} imageSrc={image.src} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+/**
+ * The card's place among the question cards of its message, from 1. A message
+ * renders all its cards at once, in order; bb gives the renderer no message text.
+ */
+function cardNumber(key: string): number {
+  // The key ends "#<language>#<index>"; what comes before is the message.
+  const prefix = key.slice(0, key.lastIndexOf("#", key.lastIndexOf("#") - 1) + 1);
+  const keys = Array.from(document.querySelectorAll<HTMLElement>("[data-inbox-card]"), (card) => card.dataset.inboxCard ?? "");
+  return [...new Set(keys.filter((other) => other.startsWith(prefix)))].indexOf(key) + 1;
+}
+
+type CardAnswer = { picks: string[]; text: string; skipped: boolean };
+const isEmpty = (answer: CardAnswer) => !answer.skipped && answer.picks.length === 0 && answer.text.trim() === "";
+
+/**
+ * The user's answer on one card: the picks and their own answer, kept as one
+ * annotation with one pill ("Q1", "Q2": the card's place in its message) in the
+ * thread's composer. The answer that waits is the one whose pill is in the
+ * draft; once sent, the card shows what went and takes no more changes.
+ *
+ * A tap shows at once; the writes follow one at a time, and taps made while
+ * one is on its way go as one write after it. The card keeps the id of the
+ * annotation it made, so a tap before the thread is read again does not make
+ * a second pill.
+ */
+export function useCardAnswer(threadId: string, key: string, item: Question, action = false) {
+  const sdk = useSdk();
+  const { list, replaced, error } = useAnnotations(sdk, threadId);
+  const composer = useThreadComposer(threadId);
+  const waitingIds = pendingIds(composer, threadId);
+  const answers = (list ?? []).filter((annotation) => annotation.card !== undefined);
+  const onCard = answers.filter((annotation) => annotation.card === key);
+  const waiting = onCard.find((annotation) => waitingIds.has(annotation.id)) ?? null;
+  const sent =
+    [...onCard].reverse().find((annotation) => annotation.sentAt !== undefined && !waitingIds.has(annotation.id)) ?? null;
+  const shown = waiting ?? sent;
+  const stored: CardAnswer = { picks: shown?.picks ?? [], text: shown?.text ?? "", skipped: shown?.skipped === true };
+  const storedKey = JSON.stringify(stored);
+  // A later question block asked it again: unanswered, it closes, unless an answer already waits.
+  const closed = waiting === null && sent === null && replaced.includes(item.question);
+  const locked = (waiting === null && sent !== null) || closed;
+
+  const [failure, setFailure] = useState<string | null>(null);
+  // The answer as last tapped here; shown until the stored one catches up.
+  const [local, setLocal] = useState<CardAnswer | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const wanted = useRef<CardAnswer | null>(null);
+  const running = useRef(false);
+  const latest = useRef({ composer, storedKey });
+  latest.current = { composer, storedKey };
+  const storedAtEnd = useRef<string | null>(null);
+
+  // The annotation this card's pill stands for. Once its pill has been seen in
+  // the draft, its going away means the user deleted the pill.
+  const own = useRef<{ id: string; seen: boolean } | null>(null);
+  if (waiting) own.current = { id: waiting.id, seen: true };
+  else if (own.current?.seen && !running.current) own.current = null;
+
+  // Drop the local answer once the stored one equals it, or changed after the writes ended.
+  useEffect(() => {
+    if (syncing || local === null) return;
+    if (JSON.stringify(local) === storedKey || storedKey !== storedAtEnd.current) setLocal(null);
+  }, [syncing, local, storedKey]);
+
+  const write = async (answer: CardAnswer) => {
+    const draft = latest.current.composer;
+    if (draft === null) throw new Error("Open the thread's composer to answer");
+    const id = own.current?.id ?? null;
+    if (isEmpty(answer)) {
+      if (id !== null) await uncomment(sdk, draft, threadId, id);
+      own.current = null;
+      return;
+    }
+    const icon = answer.skipped ? SKIP_ICON : ANSWER_ICON;
+    if (id !== null) {
+      await updateAnswer(sdk, threadId, id, answer);
+      restyle(draft, threadId, id, icon);
+      return;
+    }
+    const made = await comment(
+      sdk,
+      draft,
+      threadId,
+      { card: key, question: item.question, quote: item.question, messageSeq: null, ...answer, ...(action ? { action: true } : {}) },
+      { label: `${action ? "Task " : "Q"}${cardNumber(key)}`, icon },
+    );
+    own.current = { id: made.id, seen: false };
+  };
+
+  const change = (picks: string[], text: string, skipped = false) => {
+    if (composer === null || locked) return;
+    const answer = { picks, text, skipped };
+    setLocal(answer);
+    setFailure(null);
+    wanted.current = answer;
+    if (running.current) return;
+    running.current = true;
+    setSyncing(true);
+    void (async () => {
+      try {
+        while (wanted.current !== null) {
+          const next = wanted.current;
+          wanted.current = null;
+          await write(next);
+        }
+      } catch (cause) {
+        wanted.current = null;
+        setLocal(null);
+        setFailure(String(cause));
+      } finally {
+        running.current = false;
+        storedAtEnd.current = latest.current.storedKey;
+        setSyncing(false);
+      }
+    })();
+  };
+  const { picks, text: ownAnswer, skipped } = local ?? stored;
+
+  return {
+    loading: list === null,
+    error: error ?? failure,
+    canAnswer: composer !== null,
+    picked: new Set(picks),
+    own: ownAnswer,
+    locked,
+    closed,
+    skipped,
+    /** Skip the question, or take the skip back while it waits. A pick or an own answer also takes it back. */
+    skip: () => change([], "", !skipped),
+    /** The pill's text while the answer waits in the draft. */
+    pill: waiting
+      ? (composer?.draft.mentions.find((mention) => mention.kind === "plugin" && mention.id === pillId(threadId, waiting.id))
+          ?.label ?? null)
+      : null,
+    pick: (choice: Choice) => {
+      const on = picks.includes(choice.label);
+      const next = item.multiSelect
+        ? on
+          ? picks.filter((label) => label !== choice.label)
+          : [...picks, choice.label]
+        : on
+          ? []
+          : [choice.label];
+      change(next, ownAnswer);
+    },
+    answer: (text: string) => change(picks, text),
+    /** Set the picks and the own answer at once. */
+    set: (next: string[], text: string) => change(next, text),
+  };
+}
+
+export function QuestionCard({ code, language, status, index, message, Original }: ExperimentalCodeFenceRendererProps) {
+  if (status === "streaming") return <Original />;
+  const item = parseQuestion(code, language);
+  if ("error" in item) {
+    return (
+      <div className="space-y-1">
+        <Original />
+        <p className="text-xs text-destructive">Cannot show this question: {item.error}</p>
+      </div>
+    );
+  }
+  return <Card threadId={message.threadId} answerId={answerKey(message.id, language, index)} item={item} />;
+}
+
+/** The card's state at its top right, as in Plannotator Inbox. */
+function status(answer: ReturnType<typeof useCardAnswer>): string {
+  if (answer.closed) return "Asked again below";
+  if (answer.locked) return answer.skipped ? "Skipped" : "Answered";
+  if (answer.pill) return `${answer.pill} · ${answer.skipped ? "skip " : ""}in message`;
+  return answer.canAnswer ? "Open" : "Open the thread's composer to answer";
+}
+
+function Card({ threadId, answerId, item }: { threadId: string; answerId: string; item: Question }) {
+  const answer = useCardAnswer(threadId, answerId, item);
+  if (answer.loading) return <div className="h-24 animate-pulse rounded-2xl bg-muted" />;
+  return (
+    <QuestionView
+      cardKey={answerId}
+      threadId={threadId}
+      item={item}
+      answer={{ ...answer, status: status(answer), done: answer.locked && !answer.skipped && !answer.closed }}
+      footer={
+        !answer.locked && (
+          <button
+            type="button"
+            disabled={!answer.canAnswer}
+            className="text-sm text-muted-foreground hover:text-foreground disabled:hover:text-muted-foreground"
+            onClick={answer.skip}
+          >
+            {answer.skipped ? "Undo skip" : "Skip"}
+          </button>
+        )
+      }
+    />
+  );
+}
+
+/** The work that waits on a card's answer, from its `Holds up:` line. */
+export function HoldsUp({ work }: { work: string }) {
+  return (
+    <div className="flex items-center gap-1.5 text-sm leading-5">
+      <svg viewBox="0 0 24 24" className="size-4 shrink-0 text-amber-700 dark:text-amber-500" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" strokeWidth="2" />
+        <path d="M12 7v5l3 2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+      <span className="shrink-0 font-semibold text-amber-800 dark:text-amber-500">Holds up</span>
+      <span className="min-w-0 [&_*]:m-0 [&_*]:inline [&_*]:leading-5">
+        <Markdown content={work} />
+      </span>
+    </div>
+  );
+}
+
+/** What a question card shows of its answer, and how it takes a new one. */
+export type AnswerView = {
+  picked: Set<string>;
+  own: string;
+  locked: boolean;
+  skipped: boolean;
+  canAnswer: boolean;
+  /** The text at the top right. */
+  status: string;
+  /** The status reads as answered. */
+  done: boolean;
+  error: string | null;
+  pick: (choice: Choice) => void;
+  answer: (text: string) => void;
+  /**
+   * The own answer goes with an Answer button, not when the field loses
+   * focus: for an answer that goes out at once and cannot change.
+   */
+  ownButton?: boolean;
+};
+
+/** A question as a card: the question, its context, the choices and an "Other" answer. */
+export function QuestionView({
+  cardKey,
+  threadId,
+  item,
+  answer,
+  footer,
+}: {
+  cardKey: string;
+  threadId: string;
+  item: Question;
+  answer: AnswerView;
+  footer?: ReactNode;
+}) {
+  // The user's own answer as typed; it goes into the message when they leave the field.
+  const [own, setOwn] = useState<string | null>(null);
+  const [writingOwn, setWritingOwn] = useState(false);
+  const ownText = own ?? answer.own;
+  const disabled = !answer.canAnswer || answer.locked;
+  const showOwn = writingOwn || ownText !== "";
+  // A skip waiting in the draft fades the choices as a sent skip does; a pick still takes it back.
+  const faded = (checked: boolean) => (answer.skipped || (answer.locked && !checked) ? "opacity-50" : "");
+
+  return (
+    <section data-inbox-card={cardKey} className="not-prose my-3 space-y-3 rounded-2xl bg-muted/60 p-5 transition-shadow">
+      <header className="space-y-1.5">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1 font-semibold [&_*]:text-lg [&_*]:leading-snug">
+            <Markdown content={item.question} />
+          </div>
+          <span
+            className={`shrink-0 pt-1 text-xs ${answer.done ? "text-green-700 dark:text-green-500" : "text-muted-foreground"}`}
+          >
+            {answer.status}
+          </span>
+        </div>
+        {item.context && (
+          <div className="text-sm text-muted-foreground">
+            <Markdown content={item.context} />
+          </div>
+        )}
+        {item.holdsUp && <HoldsUp work={item.holdsUp} />}
+        {item.multiSelect && <p className="text-xs text-muted-foreground">Pick any</p>}
+      </header>
+      <ul className="space-y-3 border-t border-border pt-3">
+        {item.choices.map((choice) => {
+          const checked = answer.picked.has(choice.label);
+          const recommended = item.recommended.includes(choice.label);
+          return (
+            <li key={choice.label} className={`flex items-start gap-3 ${faded(checked)}`}>
+              <button
+                type="button"
+                aria-pressed={checked}
+                aria-label={choice.label}
+                disabled={disabled}
+                onClick={() => answer.pick(choice)}
+                className={`mt-0.5 flex size-5 shrink-0 items-center justify-center border-[1.5px] ${
+                  item.multiSelect ? "rounded-md" : "rounded-full"
+                } ${checked
+                    ? answer.locked
+                      ? "border-muted-foreground bg-muted-foreground"
+                      : "border-indigo-600 bg-indigo-600 dark:border-indigo-400 dark:bg-indigo-400"
+                    : "border-muted-foreground/60 bg-background"}`}
+              >
+                {checked &&
+                  (item.multiSelect ? (
+                    <svg viewBox="0 0 24 24" className="size-3.5 text-primary-foreground" aria-hidden="true">
+                      <path d="M5 12l5 5l9 -10" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  ) : (
+                    <span className="size-2 rounded-full bg-primary-foreground" />
+                  ))}
+              </button>
+              <div className="min-w-0 flex-1 space-y-1">
+                {/* A click on the label picks the choice; a selection in it goes to bb's selection menu. */}
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <div
+                    className={`text-sm font-semibold ${disabled ? "" : "cursor-pointer"}`}
+                    onClick={() => !disabled && window.getSelection()?.isCollapsed !== false && answer.pick(choice)}
+                  >
+                    <Markdown content={choice.label} />
+                  </div>
+                  {recommended && (
+                    <span
+                      className={`shrink-0 rounded-full border px-2 text-xs font-semibold ${
+                        answer.locked
+                          ? "border-muted-foreground text-muted-foreground"
+                          : "border-indigo-500 text-indigo-700 dark:border-indigo-400 dark:text-indigo-300"
+                      }`}
+                    >
+                      Recommended
+                    </span>
+                  )}
+                </div>
+                {choice.description && (
+                  <div className="text-sm text-muted-foreground">
+                    <Markdown content={choice.description} />
+                  </div>
+                )}
+                {choice.image && <ChoiceImage threadId={threadId} path={choice.image} label={choice.label} />}
+              </div>
+            </li>
+          );
+        })}
+        {!(answer.locked && ownText === "") && (
+          <li className={`flex gap-3 ${showOwn ? "items-start" : "items-center"} ${answer.skipped ? "opacity-50" : ""}`}>
+            {/* A drawn plus: a text "+" sits off the circle's center in most fonts. */}
+            <span className="flex size-5 shrink-0 items-center justify-center rounded-full border-[1.5px] border-dashed border-muted-foreground/60 text-muted-foreground">
+              <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
+                <path d="M5 1.5v7M1.5 5h7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </span>
+            {answer.locked ? (
+              // A sent answer reads as text: a field would look as if it could still change.
+              <p className="min-w-0 flex-1 whitespace-pre-wrap text-sm">{ownText}</p>
+            ) : showOwn && answer.ownButton ? (
+              <div className="flex min-w-0 flex-1 items-end gap-1.5">
+                <textarea
+                  autoFocus={writingOwn && ownText === ""}
+                  className="min-w-0 flex-1 resize-y rounded-md border border-input bg-background p-2 text-sm"
+                  rows={1}
+                  placeholder="Your own answer"
+                  disabled={disabled}
+                  value={ownText}
+                  onChange={(event) => setOwn(event.target.value)}
+                />
+                <Button size="sm" disabled={disabled || ownText.trim() === ""} onClick={() => answer.answer(ownText.trim())}>
+                  Answer
+                </Button>
+              </div>
+            ) : showOwn ? (
+              <textarea
+                autoFocus={writingOwn && ownText === ""}
+                className="min-w-0 flex-1 resize-y rounded-md border border-input bg-background p-2 text-sm"
+                rows={1}
+                placeholder="Your own answer"
+                disabled={disabled}
+                value={ownText}
+                onChange={(event) => setOwn(event.target.value)}
+                onBlur={() => {
+                  if (own !== null && own !== answer.own) answer.answer(own);
+                  setOwn(null);
+                  setWritingOwn(false);
+                }}
+              />
+            ) : (
+              <button
+                type="button"
+                disabled={disabled}
+                className="text-sm text-muted-foreground hover:text-foreground disabled:hover:text-muted-foreground"
+                onClick={() => setWritingOwn(true)}
+              >
+                Other…
+              </button>
+            )}
+          </li>
+        )}
+      </ul>
+      {footer && <footer>{footer}</footer>}
+      {answer.error && <p className="text-xs text-destructive">{answer.error}</p>}
+    </section>
+  );
+}
