@@ -28,6 +28,9 @@ const HOME_ICON = "__bb__/new-thread";
 const SEARCH_ICON = "__bb__/search-threads";
 const BB_ICONS = [HOME_ICON, SEARCH_ICON, "__bb__/extensions", "__bb__/skills", "__bb__/automations"];
 
+/** What the thread's log says of a message: it went to the agent, or the agent did not get it after all. */
+const SEND_EVENTS = ["client/turn/requested", "client/turn/rejected"] as const;
+
 const isKeyList = (value: unknown): value is string[] => Array.isArray(value) && value.every((key) => typeof key === "string");
 
 export default async function plugin(bb: BbPluginApi) {
@@ -113,7 +116,8 @@ export default async function plugin(bb: BbPluginApi) {
       return { ok: true as const };
     },
     remove: async ({ threadId, id }) => {
-      await change(threadId, (list) => list.filter((item) => item.id !== id));
+      // A card's answer the agent has stays: the pill may come from a draft on another device.
+      await change(threadId, (list) => list.filter((item) => item.id !== id || (item.card !== undefined && item.sentAt !== undefined)));
       return { ok: true as const };
     },
   });
@@ -144,22 +148,31 @@ export default async function plugin(bb: BbPluginApi) {
   // Where the pills that left the draft are, as bb has it: in a message the
   // thread's log says went to the agent, or in one that waits in its queue.
   // Reading a pill proves nothing: bb may still refuse the message, and a pill
-  // pasted in another thread goes to that thread's agent.
+  // pasted in another thread goes to that thread's agent. The log can also say
+  // later that a message did not reach the agent: its pills are unsent again.
   const follow = (threadId: string) =>
     change(threadId, async (list) => {
-      if (list.every((item) => item.sentAt !== undefined)) return list;
-      const [requests, queue] = await Promise.all([
-        bb.sdk.threads.events.list({ threadId, order: "desc", types: ["client/turn/requested"] }),
+      if (list.length === 0) return list;
+      const [log, queue] = await Promise.all([
+        bb.sdk.threads.events.list({ threadId, order: "desc", types: [...SEND_EVENTS] }),
         bb.sdk.threads.queuedMessages.list({ threadId }),
       ]);
-      const sent = new Map(requests.flatMap((event) => (event.type === "client/turn/requested" ? pillsOf(event.data.input).map((id) => [id, event.createdAt] as const) : [])));
+      const rejected = new Set(log.flatMap((event) => (event.type === "client/turn/rejected" ? [event.data.requestId] : [])));
+      // Newest first, so a pill sent twice keeps the first time it arrived; null: every message with it was rejected.
+      const sent = new Map<string | undefined, number | null>();
+      for (const event of log) {
+        if (event.type !== "client/turn/requested") continue;
+        const arrived = !rejected.has(event.data.requestId);
+        for (const id of pillsOf(event.data.input)) if (arrived || !sent.has(id)) sent.set(id, arrived ? event.createdAt : null);
+      }
       const queued = new Map(queue.flatMap((entry) => pillsOf(entry.content).map((id) => [id, entry.id] as const)));
       const next = list.map((item) => {
-        const sentAt = sent.get(item.id);
-        const queuedIn = queued.get(item.id);
-        if (item.sentAt !== undefined || (sentAt === undefined && queuedIn === item.queuedIn)) return item;
-        const { queuedIn: _, ...rest } = item;
-        return { ...rest, ...(sentAt !== undefined ? { sentAt } : queuedIn !== undefined ? { queuedIn } : {}) };
+        const logged = sent.get(item.id);
+        const sentAt = logged === null ? undefined : (item.sentAt ?? logged);
+        const queuedIn = sentAt === undefined ? queued.get(item.id) : undefined;
+        if (sentAt === item.sentAt && queuedIn === item.queuedIn) return item;
+        const { sentAt: _sentAt, queuedIn: _queuedIn, ...rest } = item;
+        return { ...rest, ...(sentAt !== undefined && { sentAt }), ...(queuedIn !== undefined && { queuedIn }) };
       });
       return next.some((item, index) => item !== list[index]) ? next : list;
     });
@@ -168,7 +181,7 @@ export default async function plugin(bb: BbPluginApi) {
       event: "thread:changed",
       callback: ({ id, changes, metadata }) => {
         if (id === undefined) return;
-        if (!changes.includes("queue-changed") && !metadata?.eventTypes?.includes("client/turn/requested")) return;
+        if (!changes.includes("queue-changed") && !SEND_EVENTS.some((type) => metadata?.eventTypes?.includes(type))) return;
         follow(id).catch((error) => bb.log.error(`Following the messages of ${id} failed: ${String(error)}`));
       },
     }),
@@ -200,9 +213,10 @@ export default async function plugin(bb: BbPluginApi) {
   // is kept once, with the time of its latest asking), and close the cards of
   // those asked again; and forget the annotations no longer worth keeping.
   const endTurn = async (threadId: string) => {
+    // Read at once: a queued message can start the next turn right away.
+    const texts = await turnTexts(threadId);
     // The live signals can be missed while the server restarts.
     await follow(threadId);
-    const texts = await turnTexts(threadId);
     const turnEndedAt = Date.now();
     await inTurn(async () => {
       const metadata = await bb.sdk.threads.getPluginMetadata({ pluginId, threadId });
