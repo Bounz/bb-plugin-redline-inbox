@@ -129,7 +129,7 @@ function MessageCommentOverlay() {
   );
 }
 
-/** Everything the plugin draws over bb: the message comment box, the timeline highlights, file cards, picture link previews, and the hidden Add to chat. */
+/** Everything the plugin draws over bb: the message comment box, the timeline highlights, file cards, pictures opened from a message, picture link previews, and the hidden Add to chat. */
 function Overlay() {
   const settings = useSettings().values;
   const hideAddToChat = settings?.[HIDE_ADD_TO_CHAT] === true;
@@ -142,6 +142,7 @@ function Overlay() {
       <MessageCommentOverlay />
       <TimelineHighlights />
       <FileCards />
+      <MessagePictures />
       {linkPreview && <LinkPreview />}
     </>
   );
@@ -188,7 +189,6 @@ export default definePluginApp((app) => {
     experimental_selectionItem: likeSelection,
   });
   app.slots.experimental_appOverlay({ id: "overlay", component: Overlay });
-  app.slots.experimental_messageMetadata({ id: "pictures", component: MessagePictures });
   app.slots.navPanel({
     id: INBOX_PANEL_ID,
     title: "Redline Inbox",

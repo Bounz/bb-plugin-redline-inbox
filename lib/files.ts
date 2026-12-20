@@ -1,7 +1,7 @@
 // Shared plumbing of the file viewers: read the file, and the thread's
 // annotations on it.
 import { useEffect, useState } from "react";
-import { experimental_useEnvironment, experimental_useThread, useComposer, useSdk, type PluginBrowserBbSdk, type PluginFileOpenerProps } from "@get-bb/plugin-sdk/app";
+import { experimental_useEnvironment, experimental_useThread, useComposer, useSdk, type PluginBrowserBbSdk, type PluginComposerApi, type PluginFileOpenerProps } from "@get-bb/plugin-sdk/app";
 import { comment, pendingIds, uncomment, update, useAnnotations, useThreadComposer, type Annotation } from "@/lib/annotations";
 import { useInboxPageThread } from "@/components/inbox-page";
 import type { PopoverAnchor } from "@/components/annotate-popover";
@@ -99,6 +99,11 @@ export function useFileAnnotations({ path, source }: PluginFileOpenerProps) {
   const pageComposer = useThreadComposer(threadId);
   const composer =
     threadId !== null && panelComposer.scope.kind === "thread" && panelComposer.scope.threadId === threadId ? panelComposer : pageComposer;
+  return { ...useAnnotationsOn(sdk, composer, threadId, path), threadId };
+}
+
+/** The annotations on a file whose pills wait in this composer of the thread, and the writes on them. */
+export function useAnnotationsOn(sdk: PluginBrowserBbSdk, composer: PluginComposerApi | null, threadId: string | null, path: string) {
   const { list } = useAnnotations(sdk, threadId);
   const ids = threadId === null ? new Set<string>() : pendingIds(composer, threadId);
   const onFile = (list ?? []).filter((annotation) => ids.has(annotation.id) && annotation.file === path);
@@ -110,7 +115,7 @@ export function useFileAnnotations({ path, source }: PluginFileOpenerProps) {
           update: (id: string, text: string) => update(sdk, threadId, id, { text }),
           remove: (id: string) => uncomment(sdk, composer, threadId, id),
         };
-  return { annotations: onFile, actions, threadId };
+  return { annotations: onFile, actions };
 }
 
 /** The absolute path of a local picture bb's Markdown drew, or null. bb serves it from /threads/<id>/host-files/<path>. */
@@ -121,15 +126,11 @@ export function picturePath(target: EventTarget | null): string | null {
   return origin === window.location.origin && path ? decodeURIComponent(path) : null;
 }
 
-/** The machine a thread runs on; undefined while it has no environment. */
-export async function hostOfThread(sdk: PluginBrowserBbSdk, threadId: string): Promise<string | undefined> {
-  const { environmentId } = await sdk.threads.get({ threadId });
-  return environmentId === null ? undefined : (await sdk.environments.get({ environmentId })).hostId;
-}
-
 /** Read a linked file on the machine its thread runs on; with no thread, bb reads on its own machine. */
 export async function readLinked(sdk: PluginBrowserBbSdk, threadId: string | null, path: string): Promise<ThreadFile> {
-  return sdk.files.read({ path, hostId: threadId === null ? undefined : await hostOfThread(sdk, threadId) });
+  const environmentId = threadId === null ? null : (await sdk.threads.get({ threadId })).environmentId;
+  const hostId = environmentId === null ? undefined : (await sdk.environments.get({ environmentId })).hostId;
+  return sdk.files.read({ path, hostId });
 }
 
 export type ThreadFile = { content: string; contentEncoding: "base64" | "utf8"; mimeType?: string; sizeBytes: number };
