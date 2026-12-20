@@ -113,31 +113,51 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.agents.contributeInstructions(() => `${QUESTION_INSTRUCTIONS}\n\n${ACTION_INSTRUCTIONS}`);
 
-  // At the end of a turn: keep the questions of the reply, so the Inbox counts
+  // What the agent wrote in the thread's last turn, oldest first. An agent may
+  // write on after a question, so the last text alone is not enough.
+  const turnTexts = async (threadId: string) => {
+    const texts: { text: string; at: number }[] = [];
+    let beforeSeq: number | undefined;
+    for (;;) {
+      const events = await bb.sdk.threads.events.list({ threadId, order: "desc", types: ["turn/started", "item/completed"], beforeSeq });
+      for (const event of events) {
+        if (event.type === "turn/started") return texts.reverse();
+        if (event.type !== "item/completed") continue;
+        const { item } = event.data;
+        if (item.type === "agentMessage" && !item.parentToolCallId) texts.push({ text: item.text, at: event.createdAt });
+      }
+      if (events.length === 0) return texts.reverse();
+      beforeSeq = events[events.length - 1].seq;
+    }
+  };
+
+  // At the end of a turn: keep the questions of its replies, so the Inbox counts
   // the ones still unanswered after the thread moves on (a question asked again
   // is kept once, with the time of its latest asking); and forget the
   // annotations whose pills were deleted before the last send.
-  bb.events.on("thread.idle", ({ thread, lastAssistantText }) =>
+  bb.events.on("thread.idle", ({ thread }) =>
     inTurn(async () => {
       const metadata = await bb.sdk.threads.getPluginMetadata({ pluginId, threadId: thread.id });
       const set: Record<string, JsonValue> = {};
 
-      const blocks = askedIn(lastAssistantText ?? "");
-      if (blocks.length > 0) {
-        const at = Date.now();
+      let questions = readQuestions(metadata);
+      let closed = readReplaced(metadata);
+      const texts = await turnTexts(thread.id);
+      const turnEndedAt = Date.now();
+      for (const { text, at } of texts) {
+        const blocks = askedIn(text);
         const asked = blocks.map(({ question }) => question);
         const lines = blocks.flatMap(({ replaces }) => replaces);
-        // An earlier question a `Replaces:` line names, unless this reply asks it again word for word.
+        // An earlier question a `Replaces:` line names, unless this text asks it again word for word.
         const isReplaced = (question: string) => !asked.includes(question) && lines.some((line) => replacesQuestion(line, question));
-        const kept = readQuestions(metadata).filter(({ question }) => !asked.includes(question));
+        const kept = questions.filter(({ question }) => !asked.includes(question));
         const replaced = kept.filter(({ question }) => isReplaced(question)).map(({ question }) => question);
-        set[QUESTIONS_KEY] = [
-          ...kept.filter(({ question }) => !replaced.includes(question)),
-          ...asked.map((question) => ({ question, at })),
-        ] as unknown as JsonValue;
-        const before = readReplaced(metadata);
-        const after = [...new Set([...before.filter((question) => !asked.includes(question)), ...replaced])];
-        if (JSON.stringify(after) !== JSON.stringify(before)) set[REPLACED_KEY] = after;
+        questions = [...kept.filter(({ question }) => !replaced.includes(question)), ...asked.map((question) => ({ question, at, turnEndedAt }))];
+        closed = [...new Set([...closed.filter((question) => !asked.includes(question)), ...replaced])];
+      }
+      if (texts.some(({ text }) => askedIn(text).length > 0)) {
+        set[QUESTIONS_KEY] = questions as unknown as JsonValue;
+        set[REPLACED_KEY] = closed;
       }
 
       const deleted = unsentAtSend.get(thread.id);

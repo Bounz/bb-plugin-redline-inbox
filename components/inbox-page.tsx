@@ -95,7 +95,7 @@ function useQuestionState(threadIds: readonly string[]) {
 
 /**
  * The questions each thread asks the user that they have not answered or
- * skipped. `asking` counts those of the last reply while the agent is not at
+ * skipped. `asking` counts those of the last turn while the agent is not at
  * work, plus a question waiting on the Agent Backlog board: they keep
  * the thread waiting. `unanswered` counts every open question of the thread,
  * older replies' too, for the row's question mark. bb gives the reply's text,
@@ -108,9 +108,17 @@ function useAsking(threads: readonly PluginSidebarThread[]) {
   const open = (thread: PluginSidebarThread) => {
     const { asked, annotations } = stateOf(thread.id);
     // The last reply's questions count even before the server kept them (a reply from before it kept any).
-    const last = isRunning(thread) ? [] : questionsIn(replyOf(thread.id) ?? "");
-    const kept = asked.filter(({ question }) => !last.includes(question));
-    const all = [...kept, ...last.map((question) => ({ question, at: thread.experimental_statusChangedAt - 1 }))];
+    // Those of a turn that ended with the thread's last change are of the last turn, even when the agent wrote on after them.
+    const last = isRunning(thread)
+      ? []
+      : [
+          ...new Set([
+            ...questionsIn(replyOf(thread.id) ?? ""),
+            ...asked.filter(({ turnEndedAt }) => (turnEndedAt ?? 0) >= thread.experimental_statusChangedAt).map(({ question }) => question),
+          ]),
+        ];
+    const unkept = last.filter((question) => !asked.some((item) => item.question === question));
+    const all = [...asked, ...unkept.map((question) => ({ question, at: thread.experimental_statusChangedAt - 1 }))];
     return { open: openQuestions(all, annotations).map(({ question }) => question), last };
   };
   const extra = (thread: PluginSidebarThread) => (onBoard.has(thread.id) ? 1 : 0);

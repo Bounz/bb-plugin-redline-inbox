@@ -45,11 +45,12 @@ export const ANNOTATIONS_CHANGED = "annotations-changed";
 
 /**
  * The questions the agent asked in the thread, from every reply: the
- * question's text and when the reply ended. The server adds them; an answer
- * given after that time answers the question.
+ * question's text, when the agent wrote it, and when the server saw that turn
+ * end (absent on questions kept by older versions). The server adds them; an
+ * answer given after the question was written answers it.
  */
 export const QUESTIONS_KEY = "questions";
-export type AskedQuestion = { question: string; at: number };
+export type AskedQuestion = { question: string; at: number; turnEndedAt?: number };
 
 export function readQuestions(metadata: Record<string, unknown>): AskedQuestion[] {
   const questions = metadata[QUESTIONS_KEY];
