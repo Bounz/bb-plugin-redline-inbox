@@ -50,12 +50,13 @@ export const ANNOTATIONS_CHANGED = "annotations-changed";
 
 /**
  * The questions the agent asked in the thread, from every reply: the
- * question's text, when the agent wrote it, and when the server saw that turn
- * end (older versions kept that time as `at`). The server adds them; an answer
- * sent after the question was written answers it.
+ * question's text, when the agent wrote it, when the server saw that turn end,
+ * and the message it is in (older versions kept the turn's end as `at`, and no
+ * message). The server adds them; an answer sent
+ * after the question was written answers it.
  */
 export const QUESTIONS_KEY = "questions";
-export type AskedQuestion = { question: string; at: number; turnEndedAt?: number };
+export type AskedQuestion = { question: string; at: number; turnEndedAt?: number; item?: string };
 
 export function readQuestions(metadata: Record<string, unknown>): AskedQuestion[] {
   const questions = metadata[QUESTIONS_KEY];
@@ -64,21 +65,17 @@ export function readQuestions(metadata: Record<string, unknown>): AskedQuestion[
 
 /**
  * The questions asked again later, in other words (a `Replaces:` line) or in
- * the same ones. Their unanswered cards close; when the words are the same,
- * the cards of the turn that asked last stay open. Older versions kept only
- * the question's text.
+ * the same ones: the card in that message closes if it has no answer. Older
+ * versions kept only the question's text, which closes every card with it.
  */
 export const REPLACED_KEY = "replacedQuestions";
-export type ReplacedQuestion = { question: string; openTurn?: string };
+export type ReplacedQuestion = { question: string; item?: string };
 
 export function readReplaced(metadata: Record<string, unknown>): ReplacedQuestion[] {
   const replaced = metadata[REPLACED_KEY];
   if (!Array.isArray(replaced)) return [];
   return (replaced as (string | ReplacedQuestion)[]).map((item) => (typeof item === "string" ? { question: item } : item));
 }
-
-/** Whether the agent got the annotation. In a queued message it did not yet, even with a send time: bb may still refuse the message. */
-export const isSent = (annotation: Annotation): annotation is Annotation & { sentAt: number } => annotation.sentAt !== undefined && annotation.queuedIn === undefined;
 
 /**
  * The asked questions with no answer sent since they were asked: picked,
@@ -87,7 +84,7 @@ export const isSent = (annotation: Annotation): annotation is Annotation & { sen
  */
 export function openQuestions(asked: readonly AskedQuestion[], annotations: readonly Annotation[]): AskedQuestion[] {
   return asked.filter(
-    ({ question, at }) => !annotations.some((annotation) => annotation.card && annotation.question === question && isSent(annotation) && annotation.sentAt > at),
+    ({ question, at }) => !annotations.some((annotation) => annotation.card && annotation.question === question && annotation.sentAt !== undefined && annotation.sentAt > at),
   );
 }
 

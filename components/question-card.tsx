@@ -9,7 +9,7 @@ import { experimental_ImageLightbox, Markdown, useSdk, type ExperimentalCodeFenc
 import { dataUrl, useThreadFile } from "@/lib/files";
 import { comment, pendingIds, restyle, uncomment, update, useAnnotations, useThreadComposer } from "@/lib/annotations";
 import { ANSWER_ICON, SKIP_ICON } from "@/components/inbox-icons";
-import { isSent, pillId } from "@/lib/feedback";
+import { pillId } from "@/lib/feedback";
 import { answerKey, parseQuestion, type Choice, type Question } from "@/lib/question";
 
 const ImageLightbox = experimental_ImageLightbox;
@@ -67,7 +67,7 @@ const isEmpty = (answer: CardAnswer) => !answer.skipped && answer.picks.length =
  * annotation it made, so a tap before the thread is read again does not make
  * a second pill.
  */
-export function useCardAnswer({ threadId, turnId }: { threadId: string; turnId: string | null }, key: string, item: Question, action = false) {
+export function useCardAnswer({ threadId, id: messageId }: { threadId: string; id: string }, key: string, item: Question, action = false) {
   const sdk = useSdk();
   const { list, replaced, error } = useAnnotations(sdk, threadId);
   const composer = useThreadComposer(threadId);
@@ -76,13 +76,13 @@ export function useCardAnswer({ threadId, turnId }: { threadId: string; turnId: 
   const onCard = answers.filter((annotation) => annotation.card === key);
   const waiting = onCard.find((annotation) => waitingIds.has(annotation.id)) ?? null;
   const sent =
-    [...onCard].reverse().find((annotation) => isSent(annotation) && !waitingIds.has(annotation.id)) ?? null;
+    [...onCard].reverse().find((annotation) => annotation.sentAt !== undefined && !waitingIds.has(annotation.id)) ?? null;
   const queued = waiting === null && sent === null ? (onCard.find((annotation) => annotation.queuedIn !== undefined) ?? null) : null;
   const shown = waiting ?? sent ?? queued;
   const stored: CardAnswer = { picks: shown?.picks ?? [], text: shown?.text ?? "", skipped: shown?.skipped === true };
   const storedKey = JSON.stringify(stored);
   // Asked again later: unanswered, it closes, unless an answer already waits.
-  const closed = shown === null && replaced.some(({ question, openTurn }) => question === item.question && openTurn !== turnId);
+  const closed = shown === null && replaced.some((earlier) => earlier.question === item.question && (earlier.item === undefined || messageId.endsWith(`item:${earlier.item}`)));
   const locked = (waiting === null && shown !== null) || closed;
 
   const [failure, setFailure] = useState<string | null>(null);

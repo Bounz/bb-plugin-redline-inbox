@@ -82,19 +82,27 @@ export default async function plugin(bb: BbPluginApi) {
   placeIcon().catch((error) => bb.log.error(`Placing the Inbox icon failed: ${String(error)}`));
 
   /** Change a thread's annotations and tell every window. Returns without a write when `edit` gives the list back. */
-  const change = (threadId: string, edit: (list: Annotation[]) => Annotation[]) =>
+  const change = (threadId: string, edit: (list: Annotation[]) => Annotation[] | Promise<Annotation[]>) =>
     inTurn(async () => {
       const list = readAnnotations(await bb.sdk.threads.getPluginMetadata({ pluginId, threadId }));
-      const next = edit(list);
+      const next = await edit(list);
       if (next === list) return;
       await bb.sdk.threads.updatePluginMetadata({ pluginId, threadId, set: { [ANNOTATIONS_KEY]: next as unknown as JsonValue } });
       bb.realtime.publish(ANNOTATIONS_CHANGED, threadId);
     });
 
   bb.rpc.register(annotationContract, {
+    // A card has one answer. An unsent one may have its pill in a draft on
+    // another device: the new answer takes its place, so both pills say the same.
     add: async ({ threadId, annotation }) => {
       const added: Annotation = { ...annotation, id: crypto.randomUUID(), createdAt: Date.now() };
-      await change(threadId, (list) => [...list, added]);
+      await change(threadId, (list) => {
+        const answers = list.filter((item) => item.card !== undefined && item.card === added.card);
+        if (answers.some((item) => item.sentAt !== undefined || item.queuedIn !== undefined)) throw new Error("This card already has an answer");
+        const earlier = answers.at(-1);
+        if (earlier) added.id = earlier.id;
+        return [...list.filter((item) => item !== earlier), added];
+      });
       return added;
     },
     update: async ({ threadId, id, patch }) => {
@@ -118,44 +126,53 @@ export default async function plugin(bb: BbPluginApi) {
     resolve: async (itemId) => {
       const target = parsePillId(itemId);
       if (target === null) throw new Error("This pill is broken. Remove it and comment again.");
-      let context = "";
-      await change(target.threadId, (list) => {
-        const annotation = list.find((item) => item.id === target.annotationId);
-        if (!annotation) throw new Error("This comment no longer exists. Remove its pill and comment again.");
-        context = formatAnnotation(annotation);
-        return list.map((item) => (item === annotation ? { ...item, sentAt: Date.now() } : item));
-      });
-      return { context };
+      const metadata = await inTurn(() => bb.sdk.threads.getPluginMetadata({ pluginId, threadId: target.threadId }));
+      const annotation = readAnnotations(metadata).find((item) => item.id === target.annotationId);
+      if (!annotation) throw new Error("This comment no longer exists. Remove its pill and comment again.");
+      return { context: formatAnnotation(annotation) };
     },
   });
 
-  // While a message waits in bb's queue its pills are neither in the draft nor
-  // sent: the annotations keep its id, so their cards do not take a second answer.
-  type Queued = { id: string; threadId: string; content: { type: string; mentions?: { resource: object }[] }[] };
-  const pillsOf = (entry: Queued) =>
-    entry.content
+  type Content = readonly { type: string; mentions?: readonly { resource: object }[] }[];
+  const pillsOf = (content: Content) =>
+    content
       .flatMap(({ mentions }) => mentions ?? [])
       .map(({ resource }) => resource as { kind: string; pluginId?: string; itemId?: string })
       .filter((resource) => resource.kind === "plugin" && resource.pluginId === pluginId)
       .map(({ itemId }) => parsePillId((itemId ?? "").slice(MENTION_PROVIDER.length + 1))?.annotationId);
-  const onQueue = (edit: (entry: Queued, item: Annotation) => Annotation) => ({ entry }: { entry: Queued }) => {
-    change(entry.threadId, (list) => {
-      const next = list.map((item) => edit(entry, item));
+
+  // Where the pills that left the draft are, as bb has it: in a message the
+  // thread's log says went to the agent, or in one that waits in its queue.
+  // Reading a pill proves nothing: bb may still refuse the message, and a pill
+  // pasted in another thread goes to that thread's agent.
+  const follow = (threadId: string) =>
+    change(threadId, async (list) => {
+      if (list.every((item) => item.sentAt !== undefined)) return list;
+      const [requests, queue] = await Promise.all([
+        bb.sdk.threads.events.list({ threadId, order: "desc", types: ["client/turn/requested"] }),
+        bb.sdk.threads.queuedMessages.list({ threadId }),
+      ]);
+      const sent = new Map(requests.flatMap((event) => (event.type === "client/turn/requested" ? pillsOf(event.data.input).map((id) => [id, event.createdAt] as const) : [])));
+      const queued = new Map(queue.flatMap((entry) => pillsOf(entry.content).map((id) => [id, entry.id] as const)));
+      const next = list.map((item) => {
+        const sentAt = sent.get(item.id);
+        const queuedIn = queued.get(item.id);
+        if (item.sentAt !== undefined || (sentAt === undefined && queuedIn === item.queuedIn)) return item;
+        const { queuedIn: _, ...rest } = item;
+        return { ...rest, ...(sentAt !== undefined ? { sentAt } : queuedIn !== undefined ? { queuedIn } : {}) };
+      });
       return next.some((item, index) => item !== list[index]) ? next : list;
-    }).catch((error) => bb.log.error(`Reading the queue of ${entry.threadId} failed: ${String(error)}`));
-  };
-  const onlyQueuedIn = (entry: Queued, item: Annotation, edit: (rest: Annotation) => Annotation) => {
-    const { queuedIn, ...rest } = item;
-    return queuedIn === entry.id ? edit(rest) : item;
-  };
-  bb.events.on(
-    "message.queued",
-    onQueue((entry, item) => (item.sentAt === undefined && pillsOf(entry).includes(item.id) ? { ...item, queuedIn: entry.id } : item)),
+    });
+  bb.onDispose(
+    bb.sdk.subscribe({
+      event: "thread:changed",
+      callback: ({ id, changes, metadata }) => {
+        if (id === undefined) return;
+        if (!changes.includes("queue-changed") && !metadata?.eventTypes?.includes("client/turn/requested")) return;
+        follow(id).catch((error) => bb.log.error(`Following the messages of ${id} failed: ${String(error)}`));
+      },
+    }),
   );
-  bb.events.on("message.dispatched", onQueue((entry, item) => onlyQueuedIn(entry, item, (rest) => rest)));
-  // bb reads the pills before it accepts a message. When it then refuses the
-  // message, the pills have a send time, but the agent never got them.
-  bb.events.on("message.cancelled", onQueue((entry, item) => onlyQueuedIn(entry, item, ({ sentAt, ...rest }) => rest)));
 
   bb.agents.contributeInstructions(() => `${QUESTION_INSTRUCTIONS}\n\n${ACTION_INSTRUCTIONS}`);
 
@@ -163,7 +180,7 @@ export default async function plugin(bb: BbPluginApi) {
   // write on after a question, so the last text alone is not enough. A
   // subagent's turns and texts lie inside the turn and are not the agent's own.
   const turnTexts = async (threadId: string) => {
-    const texts: { text: string; at: number; turnId: string }[] = [];
+    const texts: { text: string; at: number; item: string }[] = [];
     let beforeSeq: number | undefined;
     for (;;) {
       const events = await bb.sdk.threads.events.list({ threadId, order: "desc", types: ["turn/started", "item/completed"], beforeSeq });
@@ -171,7 +188,7 @@ export default async function plugin(bb: BbPluginApi) {
         if (event.type === "turn/started" && !event.data.parentToolCallId) return texts.reverse();
         if (event.type !== "item/completed" || event.scope.kind !== "turn") continue;
         const { item } = event.data;
-        if (item.type === "agentMessage" && !item.parentToolCallId) texts.push({ text: item.text, at: event.createdAt, turnId: event.scope.turnId });
+        if (item.type === "agentMessage" && !item.parentToolCallId) texts.push({ text: item.text, at: event.createdAt, item: item.id });
       }
       if (events.length === 0) return texts.reverse();
       beforeSeq = events[events.length - 1].seq;
@@ -183,6 +200,8 @@ export default async function plugin(bb: BbPluginApi) {
   // is kept once, with the time of its latest asking), and close the cards of
   // those asked again; and forget the annotations no longer worth keeping.
   const endTurn = async (threadId: string) => {
+    // The live signals can be missed while the server restarts.
+    await follow(threadId);
     const texts = await turnTexts(threadId);
     const turnEndedAt = Date.now();
     await inTurn(async () => {
@@ -191,21 +210,18 @@ export default async function plugin(bb: BbPluginApi) {
 
       let questions = readQuestions(metadata);
       let closed = readReplaced(metadata);
-      for (const { text, at, turnId } of texts) {
+      // A thread can end twice with no new turn between: its texts count once.
+      const last = Math.max(0, ...questions.map(({ at }) => at));
+      for (const { text, at, item } of texts.filter((written) => written.at > last)) {
         const blocks = askedIn(text);
         const asked = blocks.map(({ question }) => question);
         const lines = blocks.flatMap(({ replaces }) => replaces);
-        const earlier = questions.filter(({ question }) => !asked.includes(question));
-        const reworded = earlier.filter(({ question }) => lines.some((line) => replacesQuestion(line, question))).map(({ question }) => question);
-        const repeated = asked.filter((question) => [...questions, ...closed].some((item) => item.question === question));
-        questions = [
-          ...earlier.filter(({ question }) => !reworded.includes(question)),
-          ...asked.map((question) => ({ question, at, turnEndedAt })),
-        ];
+        const again = questions.filter(({ question }) => asked.includes(question) || lines.some((line) => replacesQuestion(line, question)));
+        questions = [...questions.filter((earlier) => !again.includes(earlier)), ...asked.map((question) => ({ question, at, turnEndedAt, item }))];
+        // A card kept without its message closes by its words, so it must not close the new card too.
         closed = [
-          ...closed.filter(({ question }) => !reworded.includes(question) && !repeated.includes(question)),
-          ...reworded.map((question) => ({ question })),
-          ...repeated.map((question) => ({ question, openTurn: turnId })),
+          ...closed.filter((earlier) => earlier.item !== undefined || !asked.includes(earlier.question)),
+          ...again.filter((earlier) => earlier.item !== undefined || !asked.includes(earlier.question)).map((earlier) => ({ question: earlier.question, ...(earlier.item !== undefined && { item: earlier.item }) })),
         ];
       }
       if (texts.some(({ text }) => askedIn(text).length > 0)) {
