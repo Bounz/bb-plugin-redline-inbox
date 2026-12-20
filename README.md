@@ -24,7 +24,7 @@ Heavily inspired by the Inbox of [Plannotator](https://github.com/backnotprop/pl
 
 The agent does not wait for an answer: it goes on with the work it can do. When it asks a question again, the earlier card closes.
 
-Comments are kept with the thread in your bb. The plugin calls no outside service.
+Comments are kept with the thread in your bb. The plugin deletes a sent comment after 7 days and an unsent one after 30; answers on cards stay. The plugin calls no outside service.
 
 ![The Inbox: threads that wait for you, and an action card](./screenshots/inbox.png)
 

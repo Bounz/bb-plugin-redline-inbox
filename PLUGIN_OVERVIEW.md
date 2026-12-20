@@ -17,5 +17,5 @@ The agent does not wait for an answer: it goes on with the work it can do. When 
 ## Good to know
 
 - The plugin adds about 40 lines of instructions to your agents, so they know how to write the cards.
-- Comments are kept with the thread in your bb. The plugin calls no outside service.
+- Comments are kept with the thread in your bb. The plugin deletes a sent comment after 7 days and an unsent one after 30; answers on cards stay. The plugin calls no outside service.
 - If you use the Agent Backlog plugin, its open questions show as the same cards.

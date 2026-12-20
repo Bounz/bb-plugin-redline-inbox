@@ -77,6 +77,9 @@ export function readReplaced(metadata: Record<string, unknown>): ReplacedQuestio
   return (replaced as (string | ReplacedQuestion)[]).map((item) => (typeof item === "string" ? { question: item } : item));
 }
 
+/** Whether the agent got the annotation. In a queued message it did not yet, even with a send time: bb may still refuse the message. */
+export const isSent = (annotation: Annotation): annotation is Annotation & { sentAt: number } => annotation.sentAt !== undefined && annotation.queuedIn === undefined;
+
 /**
  * The asked questions with no answer sent since they were asked: picked,
  * written or skipped on a card. An answer still in the draft does not count,
@@ -84,20 +87,22 @@ export function readReplaced(metadata: Record<string, unknown>): ReplacedQuestio
  */
 export function openQuestions(asked: readonly AskedQuestion[], annotations: readonly Annotation[]): AskedQuestion[] {
   return asked.filter(
-    ({ question, at }) => !annotations.some((annotation) => annotation.card && annotation.question === question && annotation.sentAt !== undefined && annotation.sentAt > at),
+    ({ question, at }) => !annotations.some((annotation) => annotation.card && annotation.question === question && isSent(annotation) && annotation.sentAt > at),
   );
 }
 
 const DAY = 24 * 60 * 60 * 1000;
 
 /**
- * The annotations worth keeping. A card's answer stays, as the card shows it.
+ * The annotations worth keeping. A card's answer stays, sent or not, as the card shows it.
  * A sent comment stays a week, so that a message edited after it was sent
  * still finds it. One never sent stays a month: its pill may wait in a draft
  * on another device, and nothing tells the server when a pill is deleted.
  */
 export const worthKeeping = (annotation: Annotation, now: number) =>
-  annotation.queuedIn !== undefined || (annotation.sentAt === undefined ? now - annotation.createdAt < 30 * DAY : annotation.card !== undefined || now - annotation.sentAt < 7 * DAY);
+  annotation.card !== undefined ||
+  annotation.queuedIn !== undefined ||
+  (annotation.sentAt === undefined ? now - annotation.createdAt < 30 * DAY : now - annotation.sentAt < 7 * DAY);
 
 export function readAnnotations(metadata: Record<string, unknown>): Annotation[] {
   const annotations = metadata[ANNOTATIONS_KEY];

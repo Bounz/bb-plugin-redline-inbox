@@ -9,7 +9,7 @@ import { experimental_ImageLightbox, Markdown, useSdk, type ExperimentalCodeFenc
 import { dataUrl, useThreadFile } from "@/lib/files";
 import { comment, pendingIds, restyle, uncomment, update, useAnnotations, useThreadComposer } from "@/lib/annotations";
 import { ANSWER_ICON, SKIP_ICON } from "@/components/inbox-icons";
-import { pillId } from "@/lib/feedback";
+import { isSent, pillId } from "@/lib/feedback";
 import { answerKey, parseQuestion, type Choice, type Question } from "@/lib/question";
 
 const ImageLightbox = experimental_ImageLightbox;
@@ -76,7 +76,7 @@ export function useCardAnswer({ threadId, turnId }: { threadId: string; turnId: 
   const onCard = answers.filter((annotation) => annotation.card === key);
   const waiting = onCard.find((annotation) => waitingIds.has(annotation.id)) ?? null;
   const sent =
-    [...onCard].reverse().find((annotation) => annotation.sentAt !== undefined && !waitingIds.has(annotation.id)) ?? null;
+    [...onCard].reverse().find((annotation) => isSent(annotation) && !waitingIds.has(annotation.id)) ?? null;
   const queued = waiting === null && sent === null ? (onCard.find((annotation) => annotation.queuedIn !== undefined) ?? null) : null;
   const shown = waiting ?? sent ?? queued;
   const stored: CardAnswer = { picks: shown?.picks ?? [], text: shown?.text ?? "", skipped: shown?.skipped === true };

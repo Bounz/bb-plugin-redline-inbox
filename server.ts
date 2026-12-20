@@ -144,13 +144,18 @@ export default async function plugin(bb: BbPluginApi) {
       return next.some((item, index) => item !== list[index]) ? next : list;
     }).catch((error) => bb.log.error(`Reading the queue of ${entry.threadId} failed: ${String(error)}`));
   };
-  const leaveQueue = onQueue((entry, item) => {
+  const onlyQueuedIn = (entry: Queued, item: Annotation, edit: (rest: Annotation) => Annotation) => {
     const { queuedIn, ...rest } = item;
-    return queuedIn === entry.id ? rest : item;
-  });
-  bb.events.on("message.queued", onQueue((entry, item) => (pillsOf(entry).includes(item.id) ? { ...item, queuedIn: entry.id } : item)));
-  bb.events.on("message.dispatched", leaveQueue);
-  bb.events.on("message.cancelled", leaveQueue);
+    return queuedIn === entry.id ? edit(rest) : item;
+  };
+  bb.events.on(
+    "message.queued",
+    onQueue((entry, item) => (item.sentAt === undefined && pillsOf(entry).includes(item.id) ? { ...item, queuedIn: entry.id } : item)),
+  );
+  bb.events.on("message.dispatched", onQueue((entry, item) => onlyQueuedIn(entry, item, (rest) => rest)));
+  // bb reads the pills before it accepts a message. When it then refuses the
+  // message, the pills have a send time, but the agent never got them.
+  bb.events.on("message.cancelled", onQueue((entry, item) => onlyQueuedIn(entry, item, ({ sentAt, ...rest }) => rest)));
 
   bb.agents.contributeInstructions(() => `${QUESTION_INSTRUCTIONS}\n\n${ACTION_INSTRUCTIONS}`);
 
@@ -217,7 +222,10 @@ export default async function plugin(bb: BbPluginApi) {
       bb.realtime.publish(ANNOTATIONS_CHANGED, threadId);
     });
   };
-  bb.events.on("thread.idle", ({ thread }) =>
-    endTurn(thread.id).catch((error) => bb.log.error(`Ending the turn of ${thread.id} failed: ${String(error)}`)),
-  );
+  const onTurnEnd = ({ thread }: { thread: { id: string } }) => {
+    endTurn(thread.id).catch((error) => bb.log.error(`Ending the turn of ${thread.id} failed: ${String(error)}`));
+  };
+  bb.events.on("thread.idle", onTurnEnd);
+  // A turn that ends in an error may have asked something before it.
+  bb.events.on("thread.failed", onTurnEnd);
 }
