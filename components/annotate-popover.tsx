@@ -110,10 +110,11 @@ export function AnnotatePopover({
         maxLength={10000}
         value={text}
         placeholder="Add a comment"
+        // 16px on touch: an iPhone zooms the page into a field with smaller text.
         // bb merges its own bottom padding (a row for the voice controls) over
         // ours, so ours is marked important while idle: the field stays one line,
         // with the microphone clear on the right. While recording, bb's row stays.
-        className={`block w-full resize-none bg-transparent pl-3 pr-8 pt-2.5 text-sm leading-5 text-foreground outline-none placeholder:text-muted-foreground ${
+        className={`block w-full resize-none bg-transparent pl-3 pr-8 pt-2.5 text-sm leading-5 text-foreground pointer-coarse:text-base outline-none placeholder:text-muted-foreground ${
           recording ? "" : "!pb-2.5"
         }`}
         onValueChange={setText}

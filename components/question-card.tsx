@@ -4,6 +4,7 @@
 // Nothing waits on it: the answer is one pill in the thread's composer and
 // goes to the agent with the user's next message.
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AnswerField } from "@/components/answer-field";
 import { Button } from "@/components/ui/button";
 import { Markdown, useSdk, type ExperimentalCodeFenceRendererProps } from "@get-bb/plugin-sdk/app";
 import { dataUrl, useThreadFile } from "@/lib/files";
@@ -272,6 +273,27 @@ export type AnswerView = {
   ownButton?: boolean;
 };
 
+/** The round or square mark of a choice, filled when it is in the answer. */
+function Mark({ checked, multiSelect, locked }: { checked: boolean; multiSelect: boolean; locked: boolean }) {
+  const filled = locked ? "border-muted-foreground bg-muted-foreground" : "border-indigo-600 bg-indigo-600 dark:border-indigo-400 dark:bg-indigo-400";
+  return (
+    <span
+      className={`flex size-5 shrink-0 items-center justify-center border-[1.5px] ${multiSelect ? "rounded-md" : "rounded-full"} ${
+        checked ? filled : "border-muted-foreground/60 bg-background"
+      }`}
+    >
+      {checked &&
+        (multiSelect ? (
+          <svg viewBox="0 0 24 24" className="size-3.5 text-primary-foreground" aria-hidden="true">
+            <path d="M5 12l5 5l9 -10" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : (
+          <span className="size-2 rounded-full bg-primary-foreground" />
+        ))}
+    </span>
+  );
+}
+
 /** A question as a card: the question, its context, the choices and an "Other" answer. */
 export function QuestionView({
   cardKey,
@@ -321,37 +343,29 @@ export function QuestionView({
           const checked = answer.picked.has(choice.label);
           const recommended = item.recommended.includes(choice.label);
           return (
-            <li key={choice.label} className={`flex items-start gap-3 ${faded(checked)}`}>
+            // A click anywhere on the choice picks it, but its links, buttons and picture keep
+            // their own click, and a selection in its text goes to bb's selection menu.
+            <li
+              key={choice.label}
+              className={`flex items-start gap-3 ${disabled ? "" : "cursor-pointer"} ${faded(checked)}`}
+              onClick={(event) => {
+                if (disabled || (event.target as Element).closest("a, button")) return;
+                if (window.getSelection()?.isCollapsed !== false) answer.pick(choice);
+              }}
+            >
               <button
                 type="button"
                 aria-pressed={checked}
                 aria-label={choice.label}
                 disabled={disabled}
                 onClick={() => answer.pick(choice)}
-                className={`mt-0.5 flex size-5 shrink-0 items-center justify-center border-[1.5px] ${
-                  item.multiSelect ? "rounded-md" : "rounded-full"
-                } ${checked
-                    ? answer.locked
-                      ? "border-muted-foreground bg-muted-foreground"
-                      : "border-indigo-600 bg-indigo-600 dark:border-indigo-400 dark:bg-indigo-400"
-                    : "border-muted-foreground/60 bg-background"}`}
+                className="mt-0.5 shrink-0"
               >
-                {checked &&
-                  (item.multiSelect ? (
-                    <svg viewBox="0 0 24 24" className="size-3.5 text-primary-foreground" aria-hidden="true">
-                      <path d="M5 12l5 5l9 -10" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  ) : (
-                    <span className="size-2 rounded-full bg-primary-foreground" />
-                  ))}
+                <Mark checked={checked} multiSelect={item.multiSelect} locked={answer.locked} />
               </button>
               <div className="min-w-0 flex-1 space-y-1">
-                {/* A click on the label picks the choice; a selection in it goes to bb's selection menu. */}
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <div
-                    className={`text-sm font-semibold ${disabled ? "" : "cursor-pointer"}`}
-                    onClick={() => !disabled && window.getSelection()?.isCollapsed !== false && answer.pick(choice)}
-                  >
+                  <div className="text-sm font-semibold">
                     <Markdown content={choice.label} />
                   </div>
                   {recommended && (
@@ -378,21 +392,23 @@ export function QuestionView({
         })}
         {!(answer.locked && ownText === "") && (
           <li className={`flex gap-3 ${showOwn ? "items-start" : "items-center"} ${answer.skipped ? "opacity-50" : ""}`}>
-            {/* A drawn plus: a text "+" sits off the circle's center in most fonts. */}
-            <span className="flex size-5 shrink-0 items-center justify-center rounded-full border-[1.5px] border-dashed border-muted-foreground/60 text-muted-foreground">
-              <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
-                <path d="M5 1.5v7M1.5 5h7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
-            </span>
+            {ownText.trim() !== "" ? (
+              <Mark checked multiSelect={item.multiSelect} locked={answer.locked} />
+            ) : (
+              // A drawn plus: a text "+" sits off the circle's center in most fonts.
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-full border-[1.5px] border-dashed border-muted-foreground/60 text-muted-foreground">
+                <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
+                  <path d="M5 1.5v7M1.5 5h7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+              </span>
+            )}
             {answer.locked ? (
               // A sent answer reads as text: a field would look as if it could still change.
               <p className="min-w-0 flex-1 whitespace-pre-wrap text-sm">{ownText}</p>
             ) : showOwn && answer.ownButton ? (
               <div className="flex min-w-0 flex-1 items-end gap-1.5">
-                <textarea
+                <AnswerField
                   autoFocus={writingOwn && ownText === ""}
-                  className="min-w-0 flex-1 resize-y rounded-md border border-input bg-background p-2 text-sm"
-                  rows={1}
                   placeholder="Your own answer"
                   disabled={disabled}
                   value={ownText}
@@ -403,10 +419,8 @@ export function QuestionView({
                 </Button>
               </div>
             ) : showOwn ? (
-              <textarea
+              <AnswerField
                 autoFocus={writingOwn && ownText === ""}
-                className="min-w-0 flex-1 resize-y rounded-md border border-input bg-background p-2 text-sm"
-                rows={1}
                 placeholder="Your own answer"
                 disabled={disabled}
                 value={ownText}

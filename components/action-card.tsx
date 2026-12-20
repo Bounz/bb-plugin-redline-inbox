@@ -7,6 +7,7 @@ import {
   Markdown,
   type ExperimentalCodeFenceRendererProps,
 } from "@get-bb/plugin-sdk/app";
+import { AnswerField } from "@/components/answer-field";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { HoldsUp, useCardAnswer } from "@/components/question-card";
@@ -129,10 +130,8 @@ export function ActionView({
       )}
       {showReason && (
         <div className="flex items-end gap-1.5">
-          <textarea
+          <AnswerField
             autoFocus={writing && text === ""}
-            className="min-w-0 flex-1 resize-y rounded-md border border-input bg-background p-2 text-sm"
-            rows={1}
             placeholder="Why you can't do it"
             disabled={disabled}
             value={text}
