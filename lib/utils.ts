@@ -17,8 +17,9 @@ export function formatHomePathForDisplay(pathValue: string): string {
 }
 
 /**
- * A line of this plugin above a thread's composer: as bb's own buttons on that
- * line, a padded target with a hover background, taller under a finger.
+ * A line of this plugin above a thread's composer. It fills the free width of
+ * the line, so a click anywhere on the line hits it. As bb's own buttons on that
+ * line, it has padding and a hover background, and grows taller under a finger.
  */
 export const SEGMENT_BUTTON =
-  "inline-flex min-h-6 min-w-0 cursor-pointer items-center gap-1.5 rounded px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground pointer-coarse:min-h-8";
+  "inline-flex min-h-6 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded px-2 py-1 text-left text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground pointer-coarse:min-h-8";
