@@ -50,16 +50,31 @@ export function AnnotatePopover({
   };
   const submit = () => canSubmit && run(() => onSubmit(text.trim()));
 
-  // Keep the box on screen: its size is known only once it is drawn.
+  // Keep the box in the visible part of the screen: on a phone the keyboard
+  // covers the bottom of the page without making the page shorter, so the box
+  // follows the visual viewport, and moves again when the keyboard opens.
+  const [viewport, setViewport] = useState(0);
+  useEffect(() => {
+    const visual = window.visualViewport!;
+    const changed = () => setViewport((count) => count + 1);
+    visual.addEventListener("resize", changed);
+    visual.addEventListener("scroll", changed);
+    return () => {
+      visual.removeEventListener("resize", changed);
+      visual.removeEventListener("scroll", changed);
+    };
+  }, []);
+  // Its size is known only once it is drawn.
   useLayoutEffect(() => {
     const element = box.current;
     if (!element) return;
     const { width, height } = element.getBoundingClientRect();
+    const visual = window.visualViewport!;
     setPlace({
-      left: Math.max(MARGIN, Math.min(anchor.left, window.innerWidth - width - MARGIN)),
-      top: Math.max(MARGIN, Math.min(anchor.top, window.innerHeight - height - MARGIN)),
+      left: Math.max(visual.offsetLeft + MARGIN, Math.min(anchor.left, visual.offsetLeft + visual.width - width - MARGIN)),
+      top: Math.max(visual.offsetTop + MARGIN, Math.min(anchor.top, visual.offsetTop + visual.height - height - MARGIN)),
     });
-  }, [anchor.left, anchor.top, text]);
+  }, [anchor.left, anchor.top, text, viewport]);
 
   // The field grows with its text up to a few lines, then scrolls.
   useLayoutEffect(() => {
