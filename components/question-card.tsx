@@ -268,8 +268,8 @@ export type AnswerView = {
   pick: (choice: Choice) => void;
   answer: (text: string) => void;
   /**
-   * The own answer goes with an Answer button, not when the field loses
-   * focus: for an answer that goes out at once and cannot change.
+   * The own answer goes with an Answer button, not as it is typed: for an
+   * answer that goes out at once and cannot change.
    */
   ownButton?: boolean;
 };
@@ -309,7 +309,9 @@ export function QuestionView({
   answer: AnswerView;
   footer?: ReactNode;
 }) {
-  // The user's own answer as typed; it goes into the message when they leave the field.
+  // The own answer as typed. Without an Answer button it goes into the message
+  // with every change: bb's Send does not take the focus, so a write on leaving
+  // the field would come after the message went.
   const [own, setOwn] = useState<string | null>(null);
   const [writingOwn, setWritingOwn] = useState(false);
   const ownText = own ?? answer.own;
@@ -425,9 +427,11 @@ export function QuestionView({
                 placeholder="Your own answer"
                 disabled={disabled}
                 value={ownText}
-                onChange={(event) => setOwn(event.target.value)}
+                onChange={(event) => {
+                  setOwn(event.target.value);
+                  answer.answer(event.target.value);
+                }}
                 onBlur={() => {
-                  if (own !== null && own !== answer.own) answer.answer(own);
                   setOwn(null);
                   setWritingOwn(false);
                 }}
