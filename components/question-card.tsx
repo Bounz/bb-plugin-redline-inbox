@@ -180,9 +180,10 @@ export function useCardAnswer({ threadId, id: messageId }: { threadId: string; i
         : on
           ? []
           : [choice.label];
-      change(next, ownAnswer);
+      // One answer only: a choice takes the place of the own answer, and the other way round.
+      change(next, item.multiSelect ? ownAnswer : "");
     },
-    answer: (text: string) => change(picks, text),
+    answer: (text: string) => change(item.multiSelect || text.trim() === "" ? picks : [], text),
     /** Set the picks and the own answer at once. */
     set: (next: string[], text: string) => change(next, text),
   };
