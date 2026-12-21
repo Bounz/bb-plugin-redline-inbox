@@ -7,6 +7,7 @@ import { AskTag } from "@/components/inbox-page";
 import { pendingIds, useAnnotations, useThreadComposer } from "@/lib/annotations";
 import { openQuestions, type AskedQuestion } from "@/lib/feedback";
 import { questionCard, showCard } from "@/components/timeline-highlights";
+import { SEGMENT_BUTTON } from "@/lib/utils";
 
 /** The questions of the thread with no answer sent, oldest first, and which of them have an answer waiting in the draft. */
 function useOpenQuestions(threadId: string) {
@@ -34,7 +35,7 @@ export function OpenQuestionsSummary({ threadId, isExpanded, onToggle, toggleRef
       ref={toggleRef}
       type="button"
       aria-expanded={isExpanded}
-      className="inline-flex min-w-0 items-center gap-1.5 text-left text-xs text-muted-foreground hover:text-foreground"
+      className={SEGMENT_BUTTON}
       onClick={onToggle}
     >
       <AskTag count={open.length} />

@@ -10,6 +10,7 @@ import {
   type ExperimentalThreadContextSegmentProps,
 } from "@get-bb/plugin-sdk/app";
 import { QuestionView } from "@/components/question-card";
+import { SEGMENT_BUTTON } from "@/lib/utils";
 import { ActionView } from "@/components/action-card";
 import { readChoice, type Question } from "@/lib/question";
 import { BACKLOG_PLUGIN, backlogContract, useBacklogQuestions, type BacklogQuestion } from "@/lib/backlog";
@@ -34,7 +35,7 @@ export function BacklogQuestionSummary({ threadId, isExpanded, onToggle, toggleR
       ref={toggleRef}
       type="button"
       aria-expanded={isExpanded}
-      className="inline-flex min-w-0 items-center gap-1.5 text-left text-xs text-muted-foreground hover:text-foreground"
+      className={SEGMENT_BUTTON}
       onClick={onToggle}
     >
       <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">
