@@ -285,7 +285,9 @@ function InboxList({
   const [held, setHeld] = useState<string | null>(null);
   const isWaiting = (thread: PluginSidebarThread) => waits(thread, asking(thread), thread.id === held && thread.id === selected);
   const waiting = threads.filter(isWaiting).sort(recentFirst);
-  const quiet = threads.filter((thread) => !isWaiting(thread)).sort(recentFirst);
+  // Threads with open questions lead: older turns still ask the user something.
+  const asks = (thread: PluginSidebarThread) => (unanswered(thread) > 0 ? 1 : 0);
+  const quiet = threads.filter((thread) => !isWaiting(thread)).sort((a, b) => asks(b) - asks(a) || recentFirst(a, b));
   const openRow = (thread: PluginSidebarThread) => {
     setHeld(isWaiting(thread) ? thread.id : null);
     onOpen(thread.id);
