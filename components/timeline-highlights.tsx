@@ -173,29 +173,48 @@ async function grows(box: HTMLElement): Promise<boolean> {
  * Scroll the thread's timeline to a question card and outline it for a
  * moment. bb draws only the messages near the view, so the timeline starts at
  * the latest message and goes up a screen at a time until the card is drawn;
- * at the top it waits while bb loads older messages. bb holds the timeline at the
+ * at the top it waits while bb loads older messages. bb folds a finished
+ * turn's messages but the last under its "Worked for" line, so with the card's
+ * `turn` the search stops at that line too and unfolds it. bb holds the timeline at the
  * latest message and lets go only on a wheel turn, and it has no scroll API
  * for plugins, so each step sends a wheel event first. If bb changes that,
  * the timeline jumps back and the user is told to scroll up.
  */
-export async function showCard(threadId: string, find: () => HTMLElement | null) {
+export async function showCard(threadId: string, find: () => HTMLElement | null, turn?: string) {
+  const folded = () => {
+    if (turn === undefined) return null;
+    const toggle = document.querySelector(`${ROW}[data-timeline-row-id="${CSS.escape(`${threadId}:${turn}:turn:0`)}"] button`);
+    return toggle instanceof HTMLButtonElement && toggle.getAttribute("aria-expanded") === "false" ? toggle : null;
+  };
+  const reached = () => find() ?? folded();
   const row = document.querySelector(`${ROW}[data-timeline-row-id^="${CSS.escape(`${threadId}:`)}"]`);
   const box = row ? scroller(row) : null;
-  if (box && !find()) {
+  if (box && !reached()) {
     release(box);
     box.scrollTop = box.scrollHeight;
     await pause(120);
   }
-  for (let step = 0; box && !find() && step < 50; step++) {
+  for (let step = 0; box && !reached() && step < 50; step++) {
     if (box.scrollTop === 0 && !(await grows(box))) break;
     release(box);
     box.scrollTop -= box.clientHeight;
     await pause(120);
   }
+  const fold = find() ? null : folded();
+  if (fold) {
+    fold.click();
+    for (let step = 0; step < 10 && !find(); step++) await pause(100);
+  }
   const card = find();
   if (!card || !box) return void toast.info("Scroll up to the question.");
-  release(box);
-  box.scrollTop += card.getBoundingClientRect().top - box.getBoundingClientRect().top - (box.clientHeight - card.offsetHeight) / 2;
+  // An unfolded turn grows the timeline, and bb puts its position back on such a change: center the card until it stays.
+  for (let step = 0; step < 5; step++) {
+    const off = card.getBoundingClientRect().top - box.getBoundingClientRect().top - (box.clientHeight - card.offsetHeight) / 2;
+    if (Math.abs(off) < 4) break;
+    release(box);
+    box.scrollTop += off;
+    await pause(150);
+  }
   card.classList.add("ring-2", "ring-green-600");
   setTimeout(() => card.classList.remove("ring-2", "ring-green-600"), 1500);
 }
@@ -216,7 +235,7 @@ function usePillClicks() {
         if (!annotation) return;
         // An answer pill belongs to its card: show the card, where the answer is changed.
         const card = annotation.card;
-        if (card) return void showCard(target.threadId, () => cardElement(card));
+        if (card) return void showCard(target.threadId, () => cardElement(card), /\|turn:([^|]+)\|/.exec(card)?.[1]);
         openMessageComment({ threadId: target.threadId, anchor: { left: rect.left, top: rect.top - 190 }, annotation });
       });
     };

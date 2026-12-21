@@ -83,7 +83,8 @@ export function readChanged(payload: unknown): Changed | null {
  * after the question was written answers it.
  */
 export const QUESTIONS_KEY = "questions";
-export type AskedQuestion = { question: string; at: number; turnEndedAt?: number; item?: string; holdsUp?: string };
+/** `turn`: the turn of its message; bb folds a finished turn's messages but the last, so a jump to its card unfolds the turn. */
+export type AskedQuestion = { question: string; at: number; turnEndedAt?: number; item?: string; turn?: string; holdsUp?: string };
 
 export function readQuestions(metadata: Record<string, unknown>): AskedQuestion[] {
   const questions = metadata[QUESTIONS_KEY];

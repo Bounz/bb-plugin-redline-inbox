@@ -202,7 +202,7 @@ export default async function plugin(bb: BbPluginApi) {
   // write on after a question, so the last text alone is not enough. A
   // subagent's turns and texts lie inside the turn and are not the agent's own.
   const turnTexts = async (threadId: string) => {
-    const texts: { text: string; at: number; item: string }[] = [];
+    const texts: { text: string; at: number; item: string; turn: string }[] = [];
     let beforeSeq: number | undefined;
     for (;;) {
       const events = await bb.sdk.threads.events.list({ threadId, order: "desc", types: ["turn/started", "item/completed"], beforeSeq });
@@ -210,7 +210,7 @@ export default async function plugin(bb: BbPluginApi) {
         if (event.type === "turn/started" && !event.data.parentToolCallId) return texts.reverse();
         if (event.type !== "item/completed" || event.scope.kind !== "turn") continue;
         const { item } = event.data;
-        if (item.type === "agentMessage" && !item.parentToolCallId) texts.push({ text: item.text, at: event.createdAt, item: item.id });
+        if (item.type === "agentMessage" && !item.parentToolCallId) texts.push({ text: item.text, at: event.createdAt, item: item.id, turn: event.scope.turnId });
       }
       if (events.length === 0) return texts.reverse();
       beforeSeq = events[events.length - 1].seq;
@@ -235,14 +235,14 @@ export default async function plugin(bb: BbPluginApi) {
       let closed = readReplaced(metadata);
       // A thread can end twice with no new turn between: its texts count once.
       const last = Math.max(0, ...questions.map(({ at }) => at));
-      for (const { text, at, item } of texts.filter((written) => written.at > last)) {
+      for (const { text, at, item, turn } of texts.filter((written) => written.at > last)) {
         const blocks = askedIn(text);
         const asked = blocks.map(({ question }) => question);
         const lines = blocks.flatMap(({ replaces }) => replaces);
         const again = questions.filter(({ question }) => asked.includes(question) || lines.some((line) => replacesQuestion(line, question)));
         questions = [
           ...questions.filter((earlier) => !again.includes(earlier)),
-          ...blocks.map(({ question, holdsUp }) => ({ question, at, turnEndedAt, item, ...(holdsUp && { holdsUp }) })),
+          ...blocks.map(({ question, holdsUp }) => ({ question, at, turnEndedAt, item, turn, ...(holdsUp && { holdsUp }) })),
         ];
         // A card kept without its message closes by its words, so it must not close the new card too.
         closed = [

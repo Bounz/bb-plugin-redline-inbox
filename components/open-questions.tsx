@@ -93,7 +93,7 @@ export function OpenQuestionsDetails({ threadId, isExpanded, onToggle }: Experim
           onOpen={() => {
             // The open list would cover the card.
             onToggle();
-            void showCard(threadId, questionCard(question));
+            void showCard(threadId, questionCard(question), question.turn);
           }}
         />
       ))}
