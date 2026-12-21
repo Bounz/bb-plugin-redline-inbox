@@ -154,10 +154,26 @@ export const questionCard = ({ question, item }: { question: string; item?: stri
 /** Let go of bb's hold on the latest message: it lets go only on a wheel turn. */
 const release = (box: HTMLElement) => box.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: true }));
 
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * At the top of the timeline, wait up to 3 s for bb to load older messages
+ * above it: true when the timeline grows.
+ */
+async function grows(box: HTMLElement): Promise<boolean> {
+  const height = box.scrollHeight;
+  for (let step = 0; step < 20; step++) {
+    await pause(150);
+    if (box.scrollHeight !== height) return true;
+  }
+  return false;
+}
+
 /**
  * Scroll the thread's timeline to a question card and outline it for a
  * moment. bb draws only the messages near the view, so the timeline starts at
- * the latest message and goes up a screen at a time until the card is drawn. bb holds the timeline at the
+ * the latest message and goes up a screen at a time until the card is drawn;
+ * at the top it waits while bb loads older messages. bb holds the timeline at the
  * latest message and lets go only on a wheel turn, and it has no scroll API
  * for plugins, so each step sends a wheel event first. If bb changes that,
  * the timeline jumps back and the user is told to scroll up.
@@ -168,12 +184,13 @@ export async function showCard(threadId: string, find: () => HTMLElement | null)
   if (box && !find()) {
     release(box);
     box.scrollTop = box.scrollHeight;
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await pause(120);
   }
-  for (let step = 0; box && !find() && box.scrollTop > 0 && step < 50; step++) {
+  for (let step = 0; box && !find() && step < 50; step++) {
+    if (box.scrollTop === 0 && !(await grows(box))) break;
     release(box);
     box.scrollTop -= box.clientHeight;
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    await pause(120);
   }
   const card = find();
   if (!card || !box) return void toast.info("Scroll up to the question.");
