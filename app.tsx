@@ -25,6 +25,7 @@ import { openMessageComment, useMessageComment } from "@/lib/message-comment";
 import { hideNativeAddToChat } from "@/lib/native-add-to-chat";
 import { HIDE_ADD_TO_CHAT, INBOX_PANEL_ID, LINK_PREVIEW } from "@/lib/settings";
 import { IMAGE_EXTENSIONS, IMAGE_OPENER } from "@/lib/files";
+import { remember, runDroppedMenuTaps } from "@/lib/ios-menu-taps";
 import { LinkPreview } from "@/components/link-preview";
 
 /** The plugin's buttons in the selection menu, side by side: bb puts this group before its own, with or without its Add to chat. */
@@ -50,7 +51,7 @@ function selectedQuote() {
 
 /** "Comment" on a selection: open the comment box under it. Empty label: bb shows the icon alone. */
 function commentOnSelection({ message }: ExperimentalMessageActionSelectionInput<undefined>) {
-  return {
+  return remember(COMMENT_ICON, {
     label: "",
     run: () => {
       const { range, ...target } = selectedQuote();
@@ -62,23 +63,23 @@ function commentOnSelection({ message }: ExperimentalMessageActionSelectionInput
         range,
       });
     },
-  };
+  });
 }
 
 /** "Copy" on a selection: the text as the user sees it, with its line breaks. */
 function copySelection() {
-  return {
+  return remember(COPY_ICON, {
     label: "",
     run: async () => {
       await copyText(String(window.getSelection()));
       window.getSelection()?.removeAllRanges();
     },
-  };
+  });
 }
 
 /** "👍" on a selection: nothing to write, so its pill goes into the composer at once. */
 function likeSelection({ message, sdk, composer }: ExperimentalMessageActionSelectionInput<undefined>) {
-  return {
+  return remember(THUMBS_UP_ICON, {
     label: "",
     run: async () => {
       if (composer === null) return void toast.error("Open the thread's composer to comment.");
@@ -89,7 +90,7 @@ function likeSelection({ message, sdk, composer }: ExperimentalMessageActionSele
         (cause) => toast.error(String(cause)),
       );
     },
-  };
+  });
 }
 
 /**
@@ -129,12 +130,13 @@ function MessageCommentOverlay() {
   );
 }
 
-/** Everything the plugin draws over bb: the message comment box, the timeline highlights, file cards, pictures opened from a message, picture link previews, and the hidden Add to chat. */
+/** Everything the plugin draws over bb: the message comment box, the timeline highlights, file cards, pictures opened from a message, picture link previews, the hidden Add to chat, and menu taps an iPhone loses. */
 function Overlay() {
   const settings = useSettings().values;
   const hideAddToChat = settings?.[HIDE_ADD_TO_CHAT] === true;
   // Settings not read yet count as off: the preview turns on once they arrive.
   const linkPreview = settings?.[LINK_PREVIEW] === true;
+  useEffect(runDroppedMenuTaps, []);
   useEffect(() => (hideAddToChat ? hideNativeAddToChat(COMMENT_ICON) : undefined), [hideAddToChat]);
   return (
     <>
