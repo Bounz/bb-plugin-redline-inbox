@@ -53,8 +53,8 @@ export const ANNOTATIONS_KEY = "annotations";
  */
 export const REVISION_KEY = "revision";
 
-/** The thread's annotations and closed questions as one write left them. */
-export type Snapshot = { revision: number; annotations: Annotation[]; replaced: ReplacedQuestion[] };
+/** The thread's annotations and questions as one write left them. */
+export type Snapshot = { revision: number; annotations: Annotation[]; replaced: ReplacedQuestion[]; asked: AskedQuestion[] };
 
 export const readRevision = (metadata: Record<string, unknown>): number =>
   typeof metadata[REVISION_KEY] === "number" ? metadata[REVISION_KEY] : 0;
@@ -63,6 +63,7 @@ export const readSnapshot = (metadata: Record<string, unknown>): Snapshot => ({
   revision: readRevision(metadata),
   annotations: readAnnotations(metadata),
   replaced: readReplaced(metadata),
+  asked: readQuestions(metadata),
 });
 
 /** The realtime channel the server announces a thread's write on. */
@@ -77,12 +78,12 @@ export function readChanged(payload: unknown): Changed | null {
 /**
  * The questions the agent asked in the thread, from every reply: the
  * question's text, when the agent wrote it, when the server saw that turn end,
- * and the message it is in (older versions kept the turn's end as `at`, and no
- * message). The server adds them; an answer sent
+ * the message it is in, and the work it holds up (older versions kept the
+ * turn's end as `at`, and no message or work). The server adds them; an answer sent
  * after the question was written answers it.
  */
 export const QUESTIONS_KEY = "questions";
-export type AskedQuestion = { question: string; at: number; turnEndedAt?: number; item?: string };
+export type AskedQuestion = { question: string; at: number; turnEndedAt?: number; item?: string; holdsUp?: string };
 
 export function readQuestions(metadata: Record<string, unknown>): AskedQuestion[] {
   const questions = metadata[QUESTIONS_KEY];

@@ -140,7 +140,7 @@ function ago(at: number): string {
 }
 
 /** Unanswered questions: a question mark in a circle and their number. */
-function AskTag({ count }: { count: number }) {
+export function AskTag({ count }: { count: number }) {
   return (
     <span
       className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-400"

@@ -21,6 +21,7 @@ import {
   readChanged,
   readSnapshot,
   type Annotation,
+  type AskedQuestion,
   type Changed,
   type NewAnnotation,
   type ReplacedQuestion,
@@ -73,17 +74,17 @@ const pillIcon = (annotation: Annotation) => (annotation.text === LIKE_TEXT ? TH
  * answer or a read, in whatever order they come back. A thread's list is
  * kept while a view shows it.
  */
-type View = { list: Annotation[] | null; replaced: ReplacedQuestion[]; error: string | null };
+type View = { list: Annotation[] | null; replaced: ReplacedQuestion[]; asked: AskedQuestion[]; error: string | null };
 type Entry = { sdk: PluginBrowserBbSdk; revision: number; wanted: number; reading: boolean; view: View; listeners: Set<() => void> };
-const LOADING: View = { list: null, replaced: [], error: null };
-const NO_THREAD: View = { list: [], replaced: [], error: null };
+const LOADING: View = { list: null, replaced: [], asked: [], error: null };
+const NO_THREAD: View = { list: [], replaced: [], asked: [], error: null };
 const entries = new Map<string, Entry>();
 
 function accept(threadId: string, snapshot: Snapshot) {
   const entry = entries.get(threadId);
   if (!entry || snapshot.revision <= entry.revision) return;
   entry.revision = snapshot.revision;
-  entry.view = { list: snapshot.annotations, replaced: snapshot.replaced, error: null };
+  entry.view = { list: snapshot.annotations, replaced: snapshot.replaced, asked: snapshot.asked, error: null };
   for (const listener of entry.listeners) listener();
 }
 
@@ -209,8 +210,9 @@ export function useAnnotationsChange(onChange: (changed: Changed) => void) {
 }
 
 /**
- * Every annotation the thread keeps, waiting or sent, null while loading; and
- * the questions asked again later. Every view of a thread shares one list.
+ * Every annotation the thread keeps, waiting or sent, null while loading; the
+ * questions the agent asked, and those asked again later. Every view of a
+ * thread shares one list.
  */
 export function useAnnotations(sdk: PluginBrowserBbSdk, threadId: string | null): View {
   const subscribe = useCallback((listener: () => void) => (threadId === null ? () => {} : watch(sdk, threadId, listener)), [sdk, threadId]);

@@ -141,27 +141,42 @@ function scroller(element: Element): HTMLElement | null {
 
 const cardElement = (key: string) => document.querySelector<HTMLElement>(`[data-inbox-card="${CSS.escape(key)}"]`);
 
+/**
+ * The card of an asked question in the timeline, or null while bb has not
+ * drawn it: in the message it was asked in when that is known, else the last
+ * card with its words.
+ */
+export const questionCard = ({ question, item }: { question: string; item?: string }) => () =>
+  Array.from(document.querySelectorAll<HTMLElement>("[data-inbox-question]"))
+    .filter((card) => card.dataset.inboxQuestion === question && (item === undefined || card.dataset.inboxCard?.includes(`item:${item}#`)))
+    .at(-1) ?? null;
+
 /** Let go of bb's hold on the latest message: it lets go only on a wheel turn. */
 const release = (box: HTMLElement) => box.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true, cancelable: true }));
 
 /**
  * Scroll the thread's timeline to a question card and outline it for a
- * moment. bb draws only the messages near the view, so the timeline goes up a
- * screen at a time until the card is drawn. bb holds the timeline at the
+ * moment. bb draws only the messages near the view, so the timeline starts at
+ * the latest message and goes up a screen at a time until the card is drawn. bb holds the timeline at the
  * latest message and lets go only on a wheel turn, and it has no scroll API
  * for plugins, so each step sends a wheel event first. If bb changes that,
  * the timeline jumps back and the user is told to scroll up.
  */
-async function showCard(threadId: string, key: string) {
+export async function showCard(threadId: string, find: () => HTMLElement | null) {
   const row = document.querySelector(`${ROW}[data-timeline-row-id^="${CSS.escape(`${threadId}:`)}"]`);
   const box = row ? scroller(row) : null;
-  for (let step = 0; box && !cardElement(key) && box.scrollTop > 0 && step < 50; step++) {
+  if (box && !find()) {
+    release(box);
+    box.scrollTop = box.scrollHeight;
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  }
+  for (let step = 0; box && !find() && box.scrollTop > 0 && step < 50; step++) {
     release(box);
     box.scrollTop -= box.clientHeight;
     await new Promise((resolve) => setTimeout(resolve, 120));
   }
-  const card = cardElement(key);
-  if (!card || !box) return void toast.info("Scroll up to the question to change this answer.");
+  const card = find();
+  if (!card || !box) return void toast.info("Scroll up to the question.");
   release(box);
   box.scrollTop += card.getBoundingClientRect().top - box.getBoundingClientRect().top - (box.clientHeight - card.offsetHeight) / 2;
   card.classList.add("ring-2", "ring-green-600");
@@ -183,7 +198,8 @@ function usePillClicks() {
         const annotation = list.find((item) => item.id === target.annotationId);
         if (!annotation) return;
         // An answer pill belongs to its card: show the card, where the answer is changed.
-        if (annotation.card) return void showCard(target.threadId, annotation.card);
+        const card = annotation.card;
+        if (card) return void showCard(target.threadId, () => cardElement(card));
         openMessageComment({ threadId: target.threadId, anchor: { left: rect.left, top: rect.top - 190 }, annotation });
       });
     };

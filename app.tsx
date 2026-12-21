@@ -12,6 +12,7 @@ import { QuestionCard } from "@/components/question-card";
 import { BacklogQuestionDetails, BacklogQuestionSummary, useBacklogQuestionVisible } from "@/components/backlog-question";
 import { INBOX_PATH, InboxPage, InboxSidebar, useAskingCount } from "@/components/inbox-page";
 import { FileCards } from "@/components/file-cards";
+import { OpenQuestionsDetails, OpenQuestionsSummary, useOpenQuestionsVisible } from "@/components/open-questions";
 import { MessagePictures } from "@/components/message-pictures";
 import { ActionCard } from "@/components/action-card";
 import { ACTION_LANGUAGE } from "@/lib/action";
@@ -215,5 +216,12 @@ export default definePluginApp((app) => {
     group: "0_inbox",
     order: 0,
     banner: { summary: BacklogQuestionSummary, details: BacklogQuestionDetails, useVisible: useBacklogQuestionVisible },
+  });
+  app.slots.experimental_threadContextItem({
+    id: "open-questions",
+    title: "Open questions",
+    group: "0_inbox",
+    order: 1,
+    banner: { summary: OpenQuestionsSummary, details: OpenQuestionsDetails, useVisible: useOpenQuestionsVisible },
   });
 });

@@ -61,6 +61,7 @@ export function ActionView({
   return (
     <section
       data-inbox-card={cardKey}
+      data-inbox-question={action.order}
       className="not-prose my-3 space-y-3 rounded-2xl bg-muted/60 p-5"
     >
       <header className="space-y-1.5">

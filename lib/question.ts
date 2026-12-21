@@ -136,12 +136,12 @@ export function questionsIn(text: string): string[] {
  * item's order) and the earlier ones it replaces. An action block's own code
  * blocks end its match early; its first lines still hold the order.
  */
-export function askedIn(text: string): { question: string; replaces: string[] }[] {
+export function askedIn(text: string): { question: string; replaces: string[]; holdsUp?: string }[] {
   const fence = new RegExp(`^\`\`\`(${QUESTION_LANGUAGE}|${QUESTION_MULTI_LANGUAGE}|${ACTION_LANGUAGE})\\s*\n([\\s\\S]*?)^\`\`\`\\s*$`, "gm");
-  const asked: { question: string; replaces: string[] }[] = [];
+  const asked: { question: string; replaces: string[]; holdsUp?: string }[] = [];
   for (const match of text.matchAll(fence)) {
     const item = match[1] === ACTION_LANGUAGE ? parseAction(match[2]) : parseQuestion(match[2], match[1]);
-    if (!("error" in item)) asked.push({ question: "order" in item ? item.order : item.question, replaces: item.replaces });
+    if (!("error" in item)) asked.push({ question: "order" in item ? item.order : item.question, replaces: item.replaces, ...(item.holdsUp && { holdsUp: item.holdsUp }) });
   }
   return asked;
 }

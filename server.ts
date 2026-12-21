@@ -240,7 +240,10 @@ export default async function plugin(bb: BbPluginApi) {
         const asked = blocks.map(({ question }) => question);
         const lines = blocks.flatMap(({ replaces }) => replaces);
         const again = questions.filter(({ question }) => asked.includes(question) || lines.some((line) => replacesQuestion(line, question)));
-        questions = [...questions.filter((earlier) => !again.includes(earlier)), ...asked.map((question) => ({ question, at, turnEndedAt, item }))];
+        questions = [
+          ...questions.filter((earlier) => !again.includes(earlier)),
+          ...blocks.map(({ question, holdsUp }) => ({ question, at, turnEndedAt, item, ...(holdsUp && { holdsUp }) })),
+        ];
         // A card kept without its message closes by its words, so it must not close the new card too.
         closed = [
           ...closed.filter((earlier) => earlier.item !== undefined || !asked.includes(earlier.question)),

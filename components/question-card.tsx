@@ -321,7 +321,7 @@ export function QuestionView({
   const faded = (checked: boolean) => (answer.skipped || (answer.locked && !checked) ? "opacity-50" : "");
 
   return (
-    <section data-inbox-card={cardKey} className="not-prose my-3 space-y-3 rounded-2xl bg-muted/60 p-5 transition-shadow">
+    <section data-inbox-card={cardKey} data-inbox-question={item.question} className="not-prose my-3 space-y-3 rounded-2xl bg-muted/60 p-5 transition-shadow">
       <header className="space-y-1.5">
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1 font-semibold [&_*]:text-lg [&_*]:leading-snug">
