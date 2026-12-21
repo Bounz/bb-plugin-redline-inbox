@@ -103,7 +103,8 @@ export function useCardAnswer({ threadId, id: messageId }: { threadId: string; i
     if (draft === null) throw new Error("Open the thread's composer to answer");
     const id = own.current?.id ?? null;
     if (isEmpty(answer)) {
-      if (id !== null) await uncomment(sdk, draft, threadId, id);
+      // The thread keeps an answer the agent already has, sent from another window: show it.
+      if (id !== null && (await uncomment(sdk, draft, threadId, id))) setLocal(null);
       own.current = null;
       return;
     }

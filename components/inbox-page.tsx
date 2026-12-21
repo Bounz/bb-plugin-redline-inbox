@@ -19,7 +19,7 @@ import { useIsCompactViewport } from "@/components/ui/hooks/use-compact-viewport
 import { Icon } from "@/components/ui/icon";
 import { useBacklogQuestions } from "@/lib/backlog";
 import { useAnnotationsChange } from "@/lib/annotations";
-import { openQuestions, readAnnotations, readQuestions, type Annotation, type AskedQuestion } from "@/lib/feedback";
+import { openQuestions, readAnnotations, readQuestions, readRevision, type Annotation, type AskedQuestion } from "@/lib/feedback";
 
 /** The page's path under /plugins/<pluginId>/; a thread id after it opens that thread. */
 export const INBOX_PATH = "inbox";
@@ -66,15 +66,16 @@ const METADATA_BATCH = 200;
 function useQuestionState(threadIds: readonly string[]) {
   const sdk = useSdk();
   const pluginId = experimental_usePluginId();
-  const [state, setState] = useState<Record<string, { asked: AskedQuestion[]; annotations: Annotation[] }>>({});
+  const [state, setState] = useState<Record<string, { revision: number; asked: AskedQuestion[]; annotations: Annotation[] }>>({});
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(
     async (ids: string[]) => {
       try {
         for (let start = 0; start < ids.length; start += METADATA_BATCH) {
           const { threads } = await sdk.threads.experimental_listPluginMetadata({ pluginId, threadIds: ids.slice(start, start + METADATA_BATCH) });
-          const read = threads.map(({ threadId, metadata }) => [threadId, { asked: readQuestions(metadata), annotations: readAnnotations(metadata) }]);
-          setState((now) => ({ ...now, ...Object.fromEntries(read) }));
+          const read = threads.map(({ threadId, metadata }) => [threadId, { revision: readRevision(metadata), asked: readQuestions(metadata), annotations: readAnnotations(metadata) }] as const);
+          // A read that comes back after a newer one is dropped.
+          setState((now) => ({ ...now, ...Object.fromEntries(read.filter(([threadId, data]) => data.revision > (now[threadId]?.revision ?? -1))) }));
         }
         setError(null);
       } catch (cause) {
@@ -85,7 +86,7 @@ function useQuestionState(threadIds: readonly string[]) {
   );
   const ids = threadIds.join(",");
   useEffect(() => void load(ids === "" ? [] : ids.split(",")), [load, ids]);
-  useAnnotationsChange((threadId) => threadIds.includes(threadId) && void load([threadId]));
+  useAnnotationsChange(({ threadId }) => threadIds.includes(threadId) && void load([threadId]));
   return { stateOf: (threadId: string) => state[threadId] ?? { asked: [], annotations: [] }, error };
 }
 

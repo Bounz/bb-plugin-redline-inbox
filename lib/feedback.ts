@@ -45,8 +45,34 @@ export type Region = { x: number; y: number; w: number; h: number };
 
 export const ANNOTATIONS_KEY = "annotations";
 
-/** The realtime channel the server announces a thread's changed annotations on; the payload is the thread id. */
+/**
+ * The number of the thread's last write of this plugin's data. The server
+ * adds one on every write, in the same write, so a browser can tell an older
+ * list from a newer one, whatever order the answers come in. A thread no
+ * write has touched since this key came is at 0.
+ */
+export const REVISION_KEY = "revision";
+
+/** The thread's annotations and closed questions as one write left them. */
+export type Snapshot = { revision: number; annotations: Annotation[]; replaced: ReplacedQuestion[] };
+
+export const readRevision = (metadata: Record<string, unknown>): number =>
+  typeof metadata[REVISION_KEY] === "number" ? metadata[REVISION_KEY] : 0;
+
+export const readSnapshot = (metadata: Record<string, unknown>): Snapshot => ({
+  revision: readRevision(metadata),
+  annotations: readAnnotations(metadata),
+  replaced: readReplaced(metadata),
+});
+
+/** The realtime channel the server announces a thread's write on. */
 export const ANNOTATIONS_CHANGED = "annotations-changed";
+export type Changed = { threadId: string; revision: number };
+
+export function readChanged(payload: unknown): Changed | null {
+  const changed = payload as Partial<Changed> | null;
+  return typeof changed?.threadId === "string" && typeof changed.revision === "number" ? { threadId: changed.threadId, revision: changed.revision } : null;
+}
 
 /**
  * The questions the agent asked in the thread, from every reply: the

@@ -14,9 +14,14 @@ import {
   readAnnotations,
   readQuestions,
   readReplaced,
+  readRevision,
+  readSnapshot,
   REPLACED_KEY,
+  REVISION_KEY,
   worthKeeping,
   type Annotation,
+  type Changed,
+  type Snapshot,
 } from "./lib/feedback";
 import { annotationContract } from "./lib/rpc";
 import { HIDE_ADD_TO_CHAT, INBOX_PANEL_ID, LINK_PREVIEW } from "./lib/settings";
@@ -84,14 +89,22 @@ export default async function plugin(bb: BbPluginApi) {
   // Only a matter of looks: the plugin works without it.
   placeIcon().catch((error) => bb.log.error(`Placing the Inbox icon failed: ${String(error)}`));
 
-  /** Change a thread's annotations and tell every window. Returns without a write when `edit` gives the list back. */
+  /** Write a thread's data under the next revision and tell every window. Run it inside inTurn. */
+  const commit = async (threadId: string, metadata: Record<string, unknown>, set: Record<string, JsonValue>): Promise<Snapshot> => {
+    const revision = readRevision(metadata) + 1;
+    await bb.sdk.threads.updatePluginMetadata({ pluginId, threadId, set: { ...set, [REVISION_KEY]: revision } });
+    bb.realtime.publish(ANNOTATIONS_CHANGED, { threadId, revision } satisfies Changed);
+    return readSnapshot({ ...metadata, ...set, [REVISION_KEY]: revision });
+  };
+
+  /** Change a thread's annotations; the data as it is after. No write when `edit` gives the list back. */
   const change = (threadId: string, edit: (list: Annotation[]) => Annotation[] | Promise<Annotation[]>) =>
     inTurn(async () => {
-      const list = readAnnotations(await bb.sdk.threads.getPluginMetadata({ pluginId, threadId }));
+      const metadata = await bb.sdk.threads.getPluginMetadata({ pluginId, threadId });
+      const list = readAnnotations(metadata);
       const next = await edit(list);
-      if (next === list) return;
-      await bb.sdk.threads.updatePluginMetadata({ pluginId, threadId, set: { [ANNOTATIONS_KEY]: next as unknown as JsonValue } });
-      bb.realtime.publish(ANNOTATIONS_CHANGED, threadId);
+      if (next === list) return readSnapshot(metadata);
+      return commit(threadId, metadata, { [ANNOTATIONS_KEY]: next as unknown as JsonValue });
     });
 
   bb.rpc.register(annotationContract, {
@@ -99,27 +112,23 @@ export default async function plugin(bb: BbPluginApi) {
     // another device: the new answer takes its place, so both pills say the same.
     add: async ({ threadId, annotation }) => {
       const added: Annotation = { ...annotation, id: crypto.randomUUID(), createdAt: Date.now() };
-      await change(threadId, (list) => {
+      const snapshot = await change(threadId, (list) => {
         const answers = list.filter((item) => item.card !== undefined && item.card === added.card);
         if (answers.some((item) => item.sentAt !== undefined || item.queuedIn !== undefined)) throw new Error("This card already has an answer");
         const earlier = answers.at(-1);
         if (earlier) added.id = earlier.id;
         return [...list.filter((item) => item !== earlier), added];
       });
-      return added;
+      return { annotation: added, snapshot };
     },
-    update: async ({ threadId, id, patch }) => {
-      await change(threadId, (list) => {
+    update: ({ threadId, id, patch }) =>
+      change(threadId, (list) => {
         if (!list.some((item) => item.id === id)) throw new Error("This comment no longer exists");
         return list.map((item) => (item.id === id ? { ...item, ...patch } : item));
-      });
-      return { ok: true as const };
-    },
-    remove: async ({ threadId, id }) => {
-      // A card's answer the agent has stays: the pill may come from a draft on another device.
-      await change(threadId, (list) => list.filter((item) => item.id !== id || (item.card !== undefined && item.sentAt !== undefined)));
-      return { ok: true as const };
-    },
+      }),
+    // A card's answer the agent has stays: the pill may come from a draft on another device.
+    remove: ({ threadId, id }) =>
+      change(threadId, (list) => list.filter((item) => item.id !== id || (item.card !== undefined && item.sentAt !== undefined))),
   });
 
   bb.ui.registerMentionProvider({
@@ -247,9 +256,7 @@ export default async function plugin(bb: BbPluginApi) {
       const kept = annotations.filter((annotation) => worthKeeping(annotation, turnEndedAt));
       if (kept.length < annotations.length) set[ANNOTATIONS_KEY] = kept as unknown as JsonValue;
 
-      if (Object.keys(set).length === 0) return;
-      await bb.sdk.threads.updatePluginMetadata({ pluginId, threadId, set });
-      bb.realtime.publish(ANNOTATIONS_CHANGED, threadId);
+      if (Object.keys(set).length > 0) await commit(threadId, metadata, set);
     });
   };
   const onTurnEnd = ({ thread }: { thread: { id: string } }) => {
