@@ -64,6 +64,13 @@ export type PillLook = { label: string; icon: string };
 /** A 👍 shows its thumb; any other comment the speech bubble. */
 const pillIcon = (annotation: Annotation) => (annotation.text === LIKE_TEXT ? THUMBS_UP_ICON : COMMENT_PILL_ICON);
 
+/**
+ * Called with each annotation this window adds, as soon as the server keeps
+ * it: the lists on screen take it at once, with its pill, and do not wait for
+ * the change signal and a second read.
+ */
+const added = new Set<(threadId: string, annotation: Annotation) => void>();
+
 /** Keep a new annotation and put its pill at the end of the draft. */
 export async function comment(
   sdk: PluginBrowserBbSdk,
@@ -78,6 +85,7 @@ export async function comment(
     input: { threadId, annotation: input },
     outputSchema: annotationContract.add.output,
   });
+  for (const listener of added) listener(threadId, annotation);
   const id = pillId(threadId, annotation.id);
   const lead = composer.draft.text === "" || /\s$/.test(composer.draft.text) ? [] : [" "];
   // Only a full mention carries an icon; insert places it, so its range is a stub.
@@ -152,6 +160,13 @@ export function useAnnotations(sdk: PluginBrowserBbSdk, threadId: string | null)
     );
   }, [sdk, threadId]);
   useEffect(refetch, [refetch]);
+  useEffect(() => {
+    // The server may give a card's new answer the id of its earlier one, in its place.
+    const take = (changed: string, annotation: Annotation) =>
+      changed === threadId && setList((current) => current && [...current.filter((item) => item.id !== annotation.id), annotation]);
+    added.add(take);
+    return () => void added.delete(take);
+  }, [threadId]);
   useAnnotationsChange((changed) => changed === threadId && refetch());
   return { list, replaced, error };
 }
