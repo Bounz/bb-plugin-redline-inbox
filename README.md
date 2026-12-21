@@ -11,8 +11,9 @@ Heavily inspired by the Inbox of [Plannotator](https://github.com/backnotprop/pl
 - **Comments on any text.** Select a piece of an agent's reply and write a comment, mark it with a thumbs up, or copy it. The text stays highlighted in the thread.
 - **Comments on files.** Open an HTML, Markdown or image file from a reply. Comment on a passage, or on an area of a picture. A picture inside a reply or on a question card opens large over the page, and one inside a Markdown file opens beside the thread: drag over an area to comment.
 - **Question cards.** The agent asks a decision as a card with choices, context and its recommendation. Pick one, write your own answer, or skip it.
+- **Open questions above the composer.** A line over the message field counts the thread's questions with no answer yet. Open it for the list; a click on a question scrolls the thread to its card.
 - **Action cards.** When the agent needs you to approve a deploy or sign in somewhere, it shows a card with Open, Done and Can't do it.
-- **An Inbox.** An icon on the left opens all your threads: the ones that ask you something or have a new reply come first, the quiet ones below.
+- **An Inbox.** An icon on the left opens all your threads: the ones that ask you something or have a new reply come first, the quiet ones below, with those that still have open questions on top.
 
 ![A comment on a sentence of an HTML report](./screenshots/file.png)
 
