@@ -27,9 +27,12 @@ export const answerKey = (messageId: string, language: string, index: number) =>
 
 const IMAGE = /!\[[^\]]*\]\(([^)\s]+)\)/;
 
+/** The dash between a choice's label and its description: an em dash, or the en dash some writers use. */
+const DASH = /\s+[—–]\s+/;
+
 /** "Label — ![alt](path) description": the label, the description, and its first picture. */
 export function readChoice(text: string): Choice {
-  const [label, ...rest] = text.split(/\s+—\s+/);
+  const [label, ...rest] = text.split(DASH);
   const description = rest.join(" — ");
   const image = IMAGE.exec(description)?.[1];
   return { label: label.trim(), description: description.replace(IMAGE, "").trim(), ...(image ? { image } : {}) };
@@ -39,18 +42,18 @@ export function readChoice(text: string): Choice {
  * The labels a `Recommended:` line names, separated by commas or semicolons;
  * null when some of it is no label. Labels are matched whole, longest first,
  * since a label may hold a comma itself. An agent may copy the whole choice
- * line: a label ends before " — ", as in a choice.
+ * line: a label ends before its dash, as in a choice.
  */
 function readPicks(line: string, labels: readonly string[]): string[] | null {
   const longestFirst = [...labels].sort((a, b) => b.length - a.length);
   const picks: string[] = [];
   let rest = line.trim();
   while (rest !== "") {
-    const label = longestFirst.find((one) => rest.startsWith(one) && /^\s*([,;]|$)|^\s+—\s/.test(rest.slice(one.length)));
+    const label = longestFirst.find((one) => rest.startsWith(one) && (/^\s*([,;]|$)/.test(rest.slice(one.length)) || rest.slice(one.length).search(DASH) === 0));
     if (label === undefined) return null;
     picks.push(label);
     const after = rest.slice(label.length).trim();
-    rest = after.startsWith("—") ? "" : after.replace(/^[,;]\s*/, "");
+    rest = /^[—–]/.test(after) ? "" : after.replace(/^[,;]\s*/, "");
   }
   return picks;
 }
