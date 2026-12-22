@@ -9,7 +9,6 @@ import { ImageFile } from "@/components/image-file";
 import { MarkdownFile } from "@/components/markdown-file";
 import { AnnotatePopover } from "@/components/annotate-popover";
 import { QuestionCard } from "@/components/question-card";
-import { BacklogQuestionDetails, BacklogQuestionSummary, useBacklogQuestionVisible } from "@/components/backlog-question";
 import { INBOX_PATH, InboxPage, InboxSidebar, useAskingCount } from "@/components/inbox-page";
 import { FileCards } from "@/components/file-cards";
 import { OpenQuestionsDetails, OpenQuestionsSummary, useOpenQuestionsVisible } from "@/components/open-questions";
@@ -209,13 +208,6 @@ export default definePluginApp((app) => {
     id: "question",
     languages: [QUESTION_LANGUAGE, QUESTION_MULTI_LANGUAGE],
     component: QuestionCard,
-  });
-  app.slots.experimental_threadContextItem({
-    id: "backlog-question",
-    title: "Question from the backlog",
-    group: "0_inbox",
-    order: 0,
-    banner: { summary: BacklogQuestionSummary, details: BacklogQuestionDetails, useVisible: useBacklogQuestionVisible },
   });
   app.slots.experimental_threadContextItem({
     id: "open-questions",
