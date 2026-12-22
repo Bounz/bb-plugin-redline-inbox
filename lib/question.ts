@@ -123,6 +123,7 @@ Recommended: Tabs
 - Each choice is \`- [ ] Label — description\`; the description may hold one picture \`![alt](absolute path)\` that shows the choice. Indented lines continue the description.
 - An optional \`Holds up:\` line says what waits for this decision.
 - When you ask again a question that is still open, rephrased or not, add a \`Replaces: <the earlier question>\` line: copy the earlier question's text. Its card closes, so the user does not answer it twice. One line per earlier question.
+- If you have a tool that asks the user on a task card (such as backlog_ask), ask there and do not also write a block: the same question in two places gets two answers.
 - The user may skip a question: it comes back as skipped. Do not wait on it; ask again if you still need it.
 - Keep the choices in their natural order; put your pick on the \`Recommended:\` line, never in a label. In a \`${QUESTION_MULTI_LANGUAGE}\` block it may name several, separated by commas: \`Recommended: Tabs, One long page\`. Do not add an "Other" choice: the user can always write their own answer and comment on any part of the text.`;
 
