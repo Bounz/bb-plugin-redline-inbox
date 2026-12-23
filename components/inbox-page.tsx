@@ -277,6 +277,7 @@ function InboxList({
   onArchived: (threadId: string) => void;
 }) {
   const sdk = useSdk();
+  const navigate = useBbNavigate();
   const { threads, projects, status } = useInboxThreads();
   const { asking, unanswered, error } = useAsking(threads);
   const projectName = new Map(projects.map((project) => [project.id, project.isPersonal ? null : project.name]));
@@ -321,12 +322,23 @@ function InboxList({
             >
               {/* Sticky, so opaque: Quiet's header has its rows' gray laid on the surface's color. */}
               <h2
-                className={`sticky top-0 z-10 flex items-center gap-1.5 border-b border-border px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground ${
-                  title === "Quiet" ? "bg-[color-mix(in_oklab,var(--muted)_45%,var(--inbox-surface))]" : "bg-(--inbox-surface)"
+                className={`sticky top-0 z-10 flex items-center gap-1.5 border-b border-border px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground ${
+                  title === "Quiet" ? "pt-1.5 bg-[color-mix(in_oklab,var(--muted)_45%,var(--inbox-surface))]" : "pt-0 bg-(--inbox-surface)"
                 }`}
               >
                 {title}
                 <span className="font-normal">{list.length}</span>
+                {/* The page hides bb's thread list, and with it bb's New thread button. */}
+                {title === "Waiting for you" && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="ml-auto h-6 px-1.5 text-xs font-normal normal-case tracking-normal"
+                    onClick={() => navigate.toCompose({ focusPrompt: true })}
+                  >
+                    <Icon name="MessageSquarePlus" className="size-3.5" /> New thread
+                  </Button>
+                )}
               </h2>
               {list.length === 0 && title === "Waiting for you" && (
                 <p className="border-b border-border px-3 py-3 text-xs text-muted-foreground">Nothing waits for you.</p>
