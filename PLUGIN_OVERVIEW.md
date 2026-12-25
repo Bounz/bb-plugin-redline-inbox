@@ -12,10 +12,10 @@ Heavily inspired by the Inbox of [Plannotator](https://github.com/backnotprop/pl
 
 Every comment and answer becomes a small pill in the composer. Add your own words around the pills, or none, and send one message: the agent gets each quote with your comment. Nothing goes before you press Send.
 
-The agent does not wait for an answer: it goes on with the work it can do. When it asks a question again, the earlier card closes.
+The agent does not wait for an answer: it goes on with the work it can do. When it asks a question again, the earlier card closes. When a card needs no answer any more, the agent closes it: the card says why (no longer applies), that the agent saw it done, or that you answered it in the chat. A card you already answered keeps your answer.
 
 ## Good to know
 
-- The plugin adds about 40 lines of instructions to your agents, so they know how to write the cards.
+- The plugin adds about 60 lines of instructions to your agents, so they know how to write the cards.
 - Comments are kept with the thread in your bb. The plugin deletes a sent comment after 7 days and an unsent one after 30; answers on cards stay. The plugin calls no outside service.
 - If you use the Agent Backlog plugin, its open questions show as the same cards.

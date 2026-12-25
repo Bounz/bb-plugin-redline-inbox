@@ -10,7 +10,8 @@ import { Markdown, useSdk, type ExperimentalCodeFenceRendererProps } from "@get-
 import { dataUrl, useThreadFile } from "@/lib/files";
 import { comment, pendingIds, restyle, uncomment, update, useAnnotations, useThreadComposer } from "@/lib/annotations";
 import { ANSWER_ICON, SKIP_ICON } from "@/components/inbox-icons";
-import { pillId } from "@/lib/feedback";
+import { pillId, type Closing } from "@/lib/feedback";
+import { closingOf } from "@/lib/close";
 import { openPictures } from "@/lib/pictures";
 import { answerKey, parseQuestion, type Choice, type Question } from "@/lib/question";
 
@@ -60,7 +61,7 @@ const isEmpty = (answer: CardAnswer) => !answer.skipped && answer.picks.length =
  */
 export function useCardAnswer({ threadId, id: messageId }: { threadId: string; id: string }, key: string, item: Question, action = false) {
   const sdk = useSdk();
-  const { list, replaced, error } = useAnnotations(sdk, threadId);
+  const { list, replaced, closings, error } = useAnnotations(sdk, threadId);
   const composer = useThreadComposer(threadId);
   const waitingIds = pendingIds(composer, threadId);
   const answers = (list ?? []).filter((annotation) => annotation.card !== undefined);
@@ -72,8 +73,10 @@ export function useCardAnswer({ threadId, id: messageId }: { threadId: string; i
   const shown = waiting ?? sent ?? queued;
   const stored: CardAnswer = { picks: shown?.picks ?? [], text: shown?.text ?? "", skipped: shown?.skipped === true };
   const storedKey = JSON.stringify(stored);
-  // Asked again later: unanswered, it closes, unless an answer already waits.
-  const closed = shown === null && replaced.some((earlier) => earlier.question === item.question && (earlier.item === undefined || messageId.endsWith(`item:${earlier.item}`)));
+  // Asked again later, or closed by the agent: unanswered, it closes, unless an answer already waits.
+  const askedAgain = replaced.some((earlier) => earlier.question === item.question && (earlier.item === undefined || messageId.endsWith(`item:${earlier.item}`)));
+  const closing = closingOf(closings, item.question, messageId);
+  const closed = shown === null && (askedAgain || closing !== null);
   const locked = (waiting === null && shown !== null) || closed;
 
   const [failure, setFailure] = useState<string | null>(null);
@@ -161,6 +164,8 @@ export function useCardAnswer({ threadId, id: messageId }: { threadId: string; i
     own: ownAnswer,
     locked,
     closed,
+    /** The agent's close block for this card: it closes the card, or shows over the answer the user put on it. */
+    closing: askedAgain && closed ? null : closing,
     /** The answer is in a message that waits in bb's queue. */
     queued: queued !== null,
     skipped,
@@ -205,7 +210,7 @@ export function QuestionCard({ code, language, status, index, message, Original 
 
 /** The card's state at its top right, as in Plannotator Inbox. */
 function status(answer: ReturnType<typeof useCardAnswer>): string {
-  if (answer.closed) return "Asked again below";
+  if (answer.closed) return answer.closing ? CLOSED_STATUS[answer.closing.how] : "Asked again below";
   if (answer.queued) return "In a queued message";
   if (answer.locked) return answer.skipped ? "Skipped" : "Answered";
   if (answer.pill) return `${answer.pill} · ${answer.skipped ? "skip " : ""}in message`;
@@ -221,7 +226,8 @@ function Card({ message, answerId, item }: { message: ExperimentalCodeFenceRende
       cardKey={answerId}
       threadId={message.threadId}
       item={item}
-      answer={{ ...answer, status: status(answer), done: answer.locked && !answer.skipped && !answer.closed }}
+      answer={{ ...answer, status: status(answer), done: answer.locked && !answer.skipped && (!answer.closed || answeredBy(answer.closing)) }}
+      note={answer.closing && <ClosingNote closing={answer.closing} kept={!answer.closed && !answer.locked} />}
       footer={
         !answer.locked && (
           <button
@@ -235,6 +241,37 @@ function Card({ message, answerId, item }: { message: ExperimentalCodeFenceRende
         )
       }
     />
+  );
+}
+
+/** The status of a card the agent closed. */
+export const CLOSED_STATUS: Record<Closing["how"], string> = {
+  withdrawn: "No longer applies",
+  done: "Agent saw it done",
+  answered: "Answered in chat",
+};
+
+/** The card closed as done or answered, not set aside. */
+export const answeredBy = (closing: Closing | null) => closing !== null && closing.how !== "withdrawn";
+
+const CLOSING_LABEL: Record<Closing["how"], string> = {
+  withdrawn: "Agent: no longer applies.",
+  done: "Agent saw it done.",
+  answered: "Agent: answered in chat.",
+};
+
+/**
+ * What the agent said when it closed the card: why, what it saw, or what
+ * the user answered in chat. On a card the user already put an answer on, the card stays
+ * as it is and the note says the answer still goes.
+ */
+export function ClosingNote({ closing, kept }: { closing: Closing; kept: boolean }) {
+  return (
+    <div className={`border-t border-border pt-3 text-sm ${kept ? "text-amber-800 dark:text-amber-500" : ""}`}>
+      <span className="font-semibold">{CLOSING_LABEL[closing.how]}</span>{" "}
+      <span className="whitespace-pre-wrap">{closing.text}</span>
+      {kept && <span> Your answer still goes unless you remove its pill.</span>}
+    </div>
   );
 }
 
@@ -303,12 +340,15 @@ export function QuestionView({
   item,
   answer,
   footer,
+  note,
 }: {
   cardKey: string;
   threadId: string;
   item: Question;
   answer: AnswerView;
   footer?: ReactNode;
+  /** A line under the choices: what the agent said when it closed the card. */
+  note?: ReactNode;
 }) {
   // The own answer as typed. Without an Answer button it goes into the message
   // with every change: bb's Send does not take the focus, so a write on leaving
@@ -450,6 +490,7 @@ export function QuestionView({
           </li>
         )}
       </ul>
+      {note}
       {footer && <footer>{footer}</footer>}
       {answer.error && <p className="text-xs text-destructive">{answer.error}</p>}
     </section>

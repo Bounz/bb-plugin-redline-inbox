@@ -14,6 +14,8 @@ import { FileCards } from "@/components/file-cards";
 import { OpenQuestionsDetails, OpenQuestionsSummary, useOpenQuestionsVisible } from "@/components/open-questions";
 import { MessagePictures } from "@/components/message-pictures";
 import { ActionCard } from "@/components/action-card";
+import { CloseLine } from "@/components/close-line";
+import { CLOSE_LANGUAGE } from "@/lib/close";
 import { ACTION_LANGUAGE } from "@/lib/action";
 import { QUESTION_LANGUAGE, QUESTION_MULTI_LANGUAGE } from "@/lib/question";
 import { AGENT_TEXT, locateSelection, TimelineHighlights } from "@/components/timeline-highlights";
@@ -204,6 +206,7 @@ export default definePluginApp((app) => {
     },
   });
   app.slots.experimental_codeFenceRenderer({ id: "action", languages: [ACTION_LANGUAGE], component: ActionCard });
+  app.slots.experimental_codeFenceRenderer({ id: "close", languages: [CLOSE_LANGUAGE], component: CloseLine });
   app.slots.experimental_codeFenceRenderer({
     id: "question",
     languages: [QUESTION_LANGUAGE, QUESTION_MULTI_LANGUAGE],

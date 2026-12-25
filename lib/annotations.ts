@@ -24,6 +24,7 @@ import {
   type AskedQuestion,
   type Changed,
   type NewAnnotation,
+  type Closing,
   type ReplacedQuestion,
   type Snapshot,
 } from "@/lib/feedback";
@@ -74,17 +75,17 @@ const pillIcon = (annotation: Annotation) => (annotation.text === LIKE_TEXT ? TH
  * answer or a read, in whatever order they come back. A thread's list is
  * kept while a view shows it.
  */
-type View = { list: Annotation[] | null; replaced: ReplacedQuestion[]; asked: AskedQuestion[]; error: string | null };
+type View = { list: Annotation[] | null; replaced: ReplacedQuestion[]; closings: Closing[]; asked: AskedQuestion[]; error: string | null };
 type Entry = { sdk: PluginBrowserBbSdk; revision: number; wanted: number; reading: boolean; view: View; listeners: Set<() => void> };
-const LOADING: View = { list: null, replaced: [], asked: [], error: null };
-const NO_THREAD: View = { list: [], replaced: [], asked: [], error: null };
+const LOADING: View = { list: null, replaced: [], closings: [], asked: [], error: null };
+const NO_THREAD: View = { list: [], replaced: [], closings: [], asked: [], error: null };
 const entries = new Map<string, Entry>();
 
 function accept(threadId: string, snapshot: Snapshot) {
   const entry = entries.get(threadId);
   if (!entry || snapshot.revision <= entry.revision) return;
   entry.revision = snapshot.revision;
-  entry.view = { list: snapshot.annotations, replaced: snapshot.replaced, asked: snapshot.asked, error: null };
+  entry.view = { list: snapshot.annotations, replaced: snapshot.replaced, closings: snapshot.closings, asked: snapshot.asked, error: null };
   for (const listener of entry.listeners) listener();
 }
 

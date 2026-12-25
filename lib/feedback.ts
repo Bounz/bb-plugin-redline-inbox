@@ -54,7 +54,7 @@ export const ANNOTATIONS_KEY = "annotations";
 export const REVISION_KEY = "revision";
 
 /** The thread's annotations and questions as one write left them. */
-export type Snapshot = { revision: number; annotations: Annotation[]; replaced: ReplacedQuestion[]; asked: AskedQuestion[] };
+export type Snapshot = { revision: number; annotations: Annotation[]; replaced: ReplacedQuestion[]; closings: Closing[]; asked: AskedQuestion[] };
 
 export const readRevision = (metadata: Record<string, unknown>): number =>
   typeof metadata[REVISION_KEY] === "number" ? metadata[REVISION_KEY] : 0;
@@ -63,6 +63,7 @@ export const readSnapshot = (metadata: Record<string, unknown>): Snapshot => ({
   revision: readRevision(metadata),
   annotations: readAnnotations(metadata),
   replaced: readReplaced(metadata),
+  closings: readClosings(metadata),
   asked: readQuestions(metadata),
 });
 
@@ -79,8 +80,8 @@ export function readChanged(payload: unknown): Changed | null {
  * The questions the agent asked in the thread, from every reply: the
  * question's text, when the agent wrote it, when the server saw that turn end,
  * the message it is in, and the work it holds up (older versions kept the
- * turn's end as `at`, and no message or work). The server adds them; an answer sent
- * after the question was written answers it.
+ * turn's end as `at`, and no message or work). The server adds them; an answer
+ * sent on the question's own card answers it (see answersQuestion).
  */
 export const QUESTIONS_KEY = "questions";
 /** `turn`: the turn of its message; bb folds a finished turn's messages but the last, so a jump to its card unfolds the turn. */
@@ -106,15 +107,48 @@ export function readReplaced(metadata: Record<string, unknown>): ReplacedQuestio
 }
 
 /**
- * The asked questions with no answer sent since they were asked: picked,
- * written or skipped on a card. An answer still in the draft does not count,
- * so the thread keeps waiting until the user sends it.
+ * The agent's close blocks, one per block: the message it is in (`by`) and
+ * its place among the message's close blocks, the card it names, how it
+ * closes and its words; then the card it closed, or why it closed none. A
+ * card closes only while it has no answer: one the user put an answer on
+ * keeps it.
+ */
+export const CLOSINGS_KEY = "closings";
+export type Closing = {
+  by: string;
+  index: number;
+  card: string;
+  how: "withdrawn" | "done" | "answered";
+  text: string;
+  /** The card it closed: its question, message and turn. */
+  question?: string;
+  item?: string;
+  turn?: string;
+  /**
+   * No card has its words, several open ones have, or the card it names is
+   * closed or answered already (`not-open`: left as it is).
+   */
+  failed?: "no-card" | "several-cards" | "not-open";
+};
+
+export function readClosings(metadata: Record<string, unknown>): Closing[] {
+  const closings = metadata[CLOSINGS_KEY];
+  return Array.isArray(closings) ? (closings as Closing[]) : [];
+}
+
+/**
+ * The asked questions with no answer sent on their own card: picked, written
+ * or skipped. An answer still in the draft does not count, so the thread
+ * keeps waiting until the user sends it. A question kept without its message
+ * (version 0.1.0) has no card to answer on and counts as closed.
  */
 export function openQuestions(asked: readonly AskedQuestion[], annotations: readonly Annotation[]): AskedQuestion[] {
-  return asked.filter(
-    ({ question, at }) => !annotations.some((annotation) => annotation.card && annotation.question === question && annotation.sentAt !== undefined && annotation.sentAt > at),
-  );
+  return asked.filter((asked) => asked.item !== undefined && !annotations.some((annotation) => annotation.sentAt !== undefined && answersQuestion(annotation, asked)));
 }
+
+/** Whether an annotation is the answer on this question's own card: its answer key holds the question's message. */
+export const answersQuestion = (annotation: Annotation, { question, item }: AskedQuestion) =>
+  item !== undefined && annotation.card?.includes(`item:${item}#`) === true && annotation.question === question;
 
 const DAY = 24 * 60 * 60 * 1000;
 

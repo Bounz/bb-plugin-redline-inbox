@@ -10,7 +10,7 @@ import { BacklogQuestionCard, useThreadQuestion } from "@/components/backlog-que
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { AskTag } from "@/components/inbox-page";
 import { pendingIds, useAnnotations, useThreadComposer } from "@/lib/annotations";
-import { openQuestions } from "@/lib/feedback";
+import { answersQuestion, openQuestions, type AskedQuestion } from "@/lib/feedback";
 import { questionCard, showCard } from "@/components/timeline-highlights";
 import { SEGMENT_BUTTON } from "@/lib/utils";
 
@@ -21,9 +21,8 @@ function useOpenQuestions(threadId: string) {
   const composer = useThreadComposer(threadId);
   const waiting = pendingIds(composer, threadId);
   const open = list === null ? [] : openQuestions(asked, list).sort((a, b) => a.at - b.at);
-  const inMessage = new Set(
-    (list ?? []).filter((annotation) => annotation.card && waiting.has(annotation.id)).map((annotation) => annotation.question),
-  );
+  const inDraft = (list ?? []).filter((annotation) => annotation.card && waiting.has(annotation.id));
+  const inMessage = (question: AskedQuestion) => inDraft.some((annotation) => answersQuestion(annotation, question));
   return { open, inMessage, board: useThreadQuestion(threadId) };
 }
 
@@ -128,7 +127,7 @@ export function OpenQuestionsDetails({ threadId, isExpanded, onToggle }: Experim
           number={index + first}
           text={question.question}
           holdsUp={question.holdsUp}
-          inMessage={inMessage.has(question.question)}
+          inMessage={inMessage(question)}
           onOpen={() => {
             // The open list would cover the card.
             onToggle();
