@@ -19,14 +19,14 @@ export type Close = {
   /** The card: its question, or an action item's first line, as the agent copied it. */
   card: string;
   how: How;
-  /** Why it no longer applies, what the agent saw, or the user's words. */
+  /** Why it no longer applies, what the agent saw, or what the user answered, in the agent's words. */
   text: string;
 };
 
 /**
  * Read a close block. The first line names the card; the next says how it
- * closes, with the reason, what the agent saw or the user's words, which may
- * go on over the lines after it.
+ * closes, with the reason, what the agent saw or what the user answered,
+ * which may go on over the lines after it.
  */
 export function parseClose(code: string): Close | { error: string } {
   const lines = code.trim().split("\n");
@@ -98,4 +98,4 @@ Done: the deployment shows Ready
   - \`Answered: <their answer>\`: the user answered it in their message, not on the card. Say what they answered; the card shows it as your words.
 - To ask it again in other words, write the new block with a \`Replaces:\` line instead.
 - A card the user already put an answer on keeps it, and their answer still comes to you.
-- The block closes nothing when no open card has the words of its first line, or when several open cards have them (copy more of the question). The user sees which in a line under your reply; you are not told, so copy the words exactly.`;
+- The open card with exactly the words of the first line closes. Without one, the one open card that holds these words closes, unless a card already closed or answered has exactly these words. Otherwise the block closes nothing; when several open cards hold the words, copy more of the question. The user sees which in a line under your reply; you are not told, so copy the words exactly.`;

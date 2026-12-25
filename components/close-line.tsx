@@ -37,7 +37,7 @@ function Line({ message, index, close }: { message: ExperimentalCodeFenceRendere
       <button type="button" className="underline decoration-dotted underline-offset-2 hover:text-foreground" onClick={open}>
         {plain(closing.question ?? close.card)}
       </button>
-      {close.text && <span> — {plain(close.text)}</span>}
+      {close.text && <span> — {close.text}</span>}
     </p>
   );
 }

@@ -80,8 +80,8 @@ export function readChanged(payload: unknown): Changed | null {
  * The questions the agent asked in the thread, from every reply: the
  * question's text, when the agent wrote it, when the server saw that turn end,
  * the message it is in, and the work it holds up (older versions kept the
- * turn's end as `at`, and no message or work). The server adds them; an answer sent
- * after the question was written answers it.
+ * turn's end as `at`, and no message or work). The server adds them; an answer
+ * sent on the question's own card answers it (see answersQuestion).
  */
 export const QUESTIONS_KEY = "questions";
 /** `turn`: the turn of its message; bb folds a finished turn's messages but the last, so a jump to its card unfolds the turn. */
@@ -143,12 +143,12 @@ export function readClosings(metadata: Record<string, unknown>): Closing[] {
  * (version 0.1.0) has no card to answer on and counts as closed.
  */
 export function openQuestions(asked: readonly AskedQuestion[], annotations: readonly Annotation[]): AskedQuestion[] {
-  return asked.filter(
-    ({ question, item }) =>
-      item !== undefined &&
-      !annotations.some((annotation) => annotation.card?.includes(`item:${item}#`) && annotation.question === question && annotation.sentAt !== undefined),
-  );
+  return asked.filter((asked) => asked.item !== undefined && !annotations.some((annotation) => annotation.sentAt !== undefined && answersQuestion(annotation, asked)));
 }
+
+/** Whether an annotation is the answer on this question's own card: its answer key holds the question's message. */
+export const answersQuestion = (annotation: Annotation, { question, item }: AskedQuestion) =>
+  item !== undefined && annotation.card?.includes(`item:${item}#`) === true && annotation.question === question;
 
 const DAY = 24 * 60 * 60 * 1000;
 
