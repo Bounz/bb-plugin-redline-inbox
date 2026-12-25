@@ -224,7 +224,7 @@ function Card({
         markDone: () => answer.set(done ? [] : [DONE], ""),
         cantDo: (reason) => answer.set([], reason),
       }}
-      note={answer.closing && <ClosingNote closing={answer.closing} kept={!answer.closed} />}
+      note={answer.closing && <ClosingNote closing={answer.closing} kept={!answer.closed && !answer.locked} />}
       footer={
         <Button
           size="sm"

@@ -227,7 +227,7 @@ function Card({ message, answerId, item }: { message: ExperimentalCodeFenceRende
       threadId={message.threadId}
       item={item}
       answer={{ ...answer, status: status(answer), done: answer.locked && !answer.skipped && (!answer.closed || answeredBy(answer.closing)) }}
-      note={answer.closing && <ClosingNote closing={answer.closing} kept={!answer.closed} />}
+      note={answer.closing && <ClosingNote closing={answer.closing} kept={!answer.closed && !answer.locked} />}
       footer={
         !answer.locked && (
           <button

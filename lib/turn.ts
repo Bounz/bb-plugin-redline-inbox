@@ -32,7 +32,9 @@ export async function settleTurn(
   const last = Math.max(0, ...questions.map(({ at }) => at));
   let changed = false;
   for (const { text, at, item, turn } of texts) {
-    const blocks = at > last ? askedIn(text) : [];
+    // A card this text asked and a close block then closed is not in `questions`, so it does not hold `last` up.
+    const settled = (question: string) => closings.some((earlier) => earlier.failed === undefined && earlier.item === item && earlier.question === question);
+    const blocks = at > last ? askedIn(text).filter(({ question }) => !settled(question)) : [];
     const asked = blocks.map(({ question }) => question);
     const lines = blocks.flatMap(({ replaces }) => replaces);
     const again = questions.filter(({ question }) => asked.includes(question) || lines.some((line) => replacesQuestion(line, question)));
@@ -47,13 +49,23 @@ export async function settleTurn(
         .filter((earlier) => earlier.item !== undefined || !asked.includes(earlier.question))
         .map((earlier) => ({ question: earlier.question, ...(earlier.item !== undefined && { item: earlier.item }) })),
     ];
+    // A closing kept without its card's message names the card by its words, so it must not close the new card either.
+    for (const [index, earlier] of closings.entries())
+      if (earlier.item === undefined && earlier.question !== undefined && asked.includes(earlier.question)) {
+        const { question: _question, turn: _turn, ...rest } = earlier;
+        closings[index] = rest;
+      }
     changed ||= blocks.length > 0;
 
     for (const [index, close] of closesIn(text).entries()) {
       if (close === null || closings.some((earlier) => earlier.by === item && earlier.index === index)) continue;
       const open = openQuestions(questions, annotations);
       const quoted = close.how === "answered" && open.length > 0 ? await userTextsSince(Math.min(...open.map((question) => question.at))) : [];
-      const notOpen = [...questions.filter((question) => !open.includes(question)).map(({ question }) => question), ...closings.flatMap((earlier) => earlier.question ?? [])];
+      const notOpen = [
+        ...questions.filter((question) => !open.includes(question)).map(({ question }) => question),
+        ...replaced.map(({ question }) => question),
+        ...closings.flatMap((earlier) => earlier.question ?? []),
+      ];
       const result = closeCard(open, close, quoted, notOpen);
       const closing: Closing = { by: item, index, ...close };
       if ("failed" in result) closings.push({ ...closing, failed: result.failed });

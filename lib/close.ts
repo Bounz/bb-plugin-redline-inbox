@@ -55,18 +55,14 @@ export function closesIn(text: string): (Close | null)[] {
 /** A message the user sent, as its words and when. */
 export type UserText = { text: string; at: number };
 
-/** The questions a close block names: the same words first, else words that stand in them. */
-function named<T extends { question: string }>(cards: readonly T[], card: string): T[] {
-  const same = cards.filter(({ question }) => sameWords(card, question));
-  return same.length > 0 ? same : cards.filter(({ question }) => holdsWords(question, card));
-}
-
 /**
  * Close a card among the open ones: the one whose question the block names.
- * An answer must be the user's own words, from a message sent after the
- * question. What it closed, or why it closed nothing: a card already closed
- * or answered (`notOpen`, the thread's other cards) is left as it is, as when
- * the agent writes the same block twice.
+ * The same words win over words that only stand in a question, across every
+ * card of the thread: a card already closed or answered (`notOpen`) is left
+ * as it is, as when the agent writes the same block twice, and never passes
+ * the block on to another card that holds its words. An answer must be the
+ * user's own words, from a message sent after the question. What it closed,
+ * or why it closed nothing.
  */
 export function closeCard(
   open: readonly AskedQuestion[],
@@ -74,8 +70,10 @@ export function closeCard(
   userTexts: readonly UserText[],
   notOpen: readonly string[],
 ): { card: AskedQuestion } | { failed: NonNullable<Closing["failed"]> } {
-  const cards = named(open, close.card);
-  if (cards.length === 0) return { failed: named(notOpen.map((question) => ({ question })), close.card).length > 0 ? "not-open" : "no-card" };
+  const same = open.filter(({ question }) => sameWords(close.card, question));
+  const holding = open.filter(({ question }) => holdsWords(question, close.card));
+  const cards = same.length > 0 ? same : notOpen.some((question) => sameWords(close.card, question)) ? [] : holding;
+  if (cards.length === 0) return { failed: notOpen.some((question) => holdsWords(question, close.card)) ? "not-open" : "no-card" };
   if (cards.length > 1) return { failed: "several-cards" };
   const [card] = cards;
   if (close.how === "answered" && !userTexts.some(({ text, at }) => at > card.at && holdsWords(text, close.text))) return { failed: "no-quote" };
@@ -108,4 +106,4 @@ Done: the deployment shows Ready
   - \`Answered: <their words>\`: the user answered it in their message, not on the card. Copy the exact part of their message that answers it; the card shows these words.
 - To ask it again in other words, write the new block with a \`Replaces:\` line instead.
 - A card the user already put an answer on keeps it, and their answer still comes to you.
-- The line the block shows in your reply says whether it closed a card; it does not when no open card has the words of its first line.`;
+- The block closes nothing when no open card has the words of its first line, when several open cards have them (copy more of the question), or when the \`Answered:\` words are not in a message the user sent after the question. The user sees which in a line under your reply; you are not told, so copy the words exactly.`;

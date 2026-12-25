@@ -54,6 +54,14 @@ test("closeCard leaves a card that is no longer open as it is", () => {
   assert.deepEqual(closeCard(open, close, [], []), { failed: "no-card" });
 });
 
+test("closeCard does not pass the exact name of a card that is no longer open on to another card holding its words", () => {
+  const open = [asked("Approve the deploy to production")];
+  const close = { card: "Approve the deploy", how: "done" as const, text: "" };
+  assert.deepEqual(closeCard(open, close, [], ["Approve the deploy"]), { failed: "not-open" });
+  assert.ok("card" in closeCard(open, close, [], []));
+  assert.ok("card" in closeCard([...open, asked("Approve the deploy")], close, [], ["Approve the deploy"]));
+});
+
 test("closeCard takes an answer only from the user's words after the question", () => {
   const open = [asked("Which layout should the settings page use?", 100)];
   const close = { card: "Which layout", how: "answered" as const, text: "Давай табы!" };

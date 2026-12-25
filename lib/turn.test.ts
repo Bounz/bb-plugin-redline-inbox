@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Annotation } from "./feedback.ts";
+import { closingOf } from "./close.ts";
 import { settleTurn, type Cards } from "./turn.ts";
 
 const EMPTY: Cards = { questions: [], replaced: [], closings: [] };
@@ -116,4 +117,43 @@ test("Replaces: still closes the earlier card when a new one asks it again", asy
   const after = await settleTurn(before, [{ text: again, at: 200, item: "i7", turn: "t2" }], [], 300, noUserTexts);
   assert.deepEqual(after?.replaced, [{ question: "Which layout should the settings page use?", item: "i1" }]);
   assert.deepEqual(after?.questions.map(({ question }) => question), ["Which layout for settings?"]);
+});
+
+test("a card asked and closed in the same turn stays closed when the turn ends twice", async () => {
+  const texts = [
+    { text: action, at: 10, item: "i1", turn: "t1" },
+    { text: fence("action", "Approve the deploy\nIt waits on you."), at: 15, item: "i2", turn: "t1" },
+    { text: fence("close", "Approve the deploy\nDone: Ready"), at: 20, item: "i3", turn: "t1" },
+  ];
+  const once = await settleTurn(EMPTY, texts, [], 100, noUserTexts);
+  assert.ok(once);
+  assert.deepEqual(once.questions.map(({ question }) => question), ["Включи автоматизацию «Конкуренты elio»"]);
+  assert.equal(await settleTurn(once, texts, [], 101, noUserTexts), null);
+  const alone = [texts[1], texts[2]];
+  const first = await settleTurn(EMPTY, alone, [], 100, noUserTexts);
+  assert.ok(first);
+  assert.equal(first.questions.length, 0);
+  assert.equal(await settleTurn(first, alone, [], 101, noUserTexts), null);
+});
+
+test("a close block for a card closed by Replaces: is left as is", async () => {
+  const before = await asked([question]);
+  const again = fence("question", "Which layout for settings?\n\nReplaces: Which layout should the settings page use?\n\n- [ ] Tabs — x\n- [ ] Page — y");
+  const close = fence("close", "Which layout should the settings page use?\nNo longer applies: moot");
+  const after = await settleTurn(before, [{ text: `${again}\n${close}`, at: 200, item: "i7", turn: "t2" }], [], 300, noUserTexts);
+  assert.equal(after?.closings[0].failed, "not-open");
+  assert.equal(after?.questions.length, 1);
+});
+
+test("a closing of a card kept without its message stops naming the card once it is asked again", async () => {
+  // Questions kept by version 0.1.0 have no message.
+  const legacy: Cards = { questions: [{ question: "Approve the deploy", at: 5 }], replaced: [], closings: [] };
+  const closed = await settleTurn(legacy, [{ text: fence("close", "Approve the deploy\nDone: Ready"), at: 10, item: "i1", turn: "t1" }], [], 20, noUserTexts);
+  assert.ok(closed);
+  assert.equal(closingOf(closed.closings, "Approve the deploy", "turn:t0:item:old"), closed.closings[0]);
+  const again = await settleTurn(closed, [{ text: fence("action", "Approve the deploy\nIt waits again."), at: 30, item: "i2", turn: "t2" }], [], 40, noUserTexts);
+  assert.ok(again);
+  assert.equal(closingOf(again.closings, "Approve the deploy", "turn:t2:item:i2"), null);
+  assert.deepEqual(again.closings.map(({ by, index, how }) => ({ by, index, how })), [{ by: "i1", index: 0, how: "done" }]);
+  assert.equal(again.questions.length, 1);
 });
