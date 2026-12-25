@@ -257,19 +257,19 @@ export const answeredBy = (closing: Closing | null) => closing !== null && closi
 const CLOSING_LABEL: Record<Closing["how"], string> = {
   withdrawn: "Agent: no longer applies.",
   done: "Agent saw it done.",
-  answered: "Your words in chat:",
+  answered: "Agent: answered in chat.",
 };
 
 /**
- * What the agent said when it closed the card: why, what it saw, or the
- * user's words. On a card the user already put an answer on, the card stays
+ * What the agent said when it closed the card: why, what it saw, or what
+ * the user answered in chat. On a card the user already put an answer on, the card stays
  * as it is and the note says the answer still goes.
  */
 export function ClosingNote({ closing, kept }: { closing: Closing; kept: boolean }) {
   return (
     <div className={`border-t border-border pt-3 text-sm ${kept ? "text-amber-800 dark:text-amber-500" : ""}`}>
       <span className="font-semibold">{CLOSING_LABEL[closing.how]}</span>{" "}
-      {closing.how === "answered" ? <span className="whitespace-pre-wrap border-l-2 border-border pl-2">{closing.text}</span> : <span className="whitespace-pre-wrap">{closing.text}</span>}
+      <span className="whitespace-pre-wrap">{closing.text}</span>
       {kept && <span> Your answer still goes unless you remove its pill.</span>}
     </div>
   );

@@ -29,7 +29,7 @@ import { annotationContract } from "./lib/rpc";
 import { HIDE_ADD_TO_CHAT, INBOX_PANEL_ID, LINK_PREVIEW } from "./lib/settings";
 import { ACTION_INSTRUCTIONS } from "./lib/action";
 import { QUESTION_INSTRUCTIONS } from "./lib/question";
-import { CLOSE_INSTRUCTIONS, type UserText } from "./lib/close";
+import { CLOSE_INSTRUCTIONS } from "./lib/close";
 import { settleTurn } from "./lib/turn";
 
 // bb's own navigation icons in its default order; "new thread" is Home.
@@ -221,27 +221,6 @@ export default async function plugin(bb: BbPluginApi) {
     }
   };
 
-  // What the user wrote in the thread since a time, newest first: their own
-  // text of each message that reached the agent, without what pills add.
-  const userTextsSince = async (threadId: string, since: number) => {
-    const texts: UserText[] = [];
-    const rejected = new Set<string>();
-    let beforeSeq: number | undefined;
-    for (;;) {
-      const events = await bb.sdk.threads.events.list({ threadId, order: "desc", types: [...SEND_EVENTS], beforeSeq });
-      for (const event of events) {
-        if (event.createdAt <= since) return texts;
-        if (event.type === "client/turn/rejected") rejected.add(event.data.requestId);
-        else if (event.type === "client/turn/requested" && event.data.initiator === "user" && !rejected.has(event.data.requestId)) {
-          const own = event.data.input.flatMap((part) => (part.type === "text" && !("visibility" in part && part.visibility === "agent-only") ? [part.text] : []));
-          texts.push({ text: own.join("\n"), at: event.createdAt });
-        }
-      }
-      if (events.length === 0) return texts;
-      beforeSeq = events[events.length - 1].seq;
-    }
-  };
-
   // At the end of a turn: keep the questions of its replies, so the Inbox counts
   // the ones still unanswered after the thread moves on (a question asked again
   // is kept once, with the time of its latest asking); close the cards of
@@ -259,7 +238,7 @@ export default async function plugin(bb: BbPluginApi) {
       const annotations = readAnnotations(metadata);
 
       const cards = { questions: readQuestions(metadata), replaced: readReplaced(metadata), closings: readClosings(metadata) };
-      const settled = await settleTurn(cards, texts, annotations, turnEndedAt, (since) => userTextsSince(threadId, since));
+      const settled = settleTurn(cards, texts, annotations, turnEndedAt);
       if (settled) {
         set[QUESTIONS_KEY] = settled.questions as unknown as JsonValue;
         set[REPLACED_KEY] = settled.replaced as unknown as JsonValue;

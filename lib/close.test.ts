@@ -35,39 +35,31 @@ const asked = (question: string, at = 10, item?: string): AskedQuestion => ({ qu
 
 test("closeCard picks the card with the same words, else the one that holds them", () => {
   const open = [asked("Approve the production deploy on Vercel", 10, "i1"), asked("Approve the deploy", 10, "i2")];
-  const same = closeCard(open, { card: "approve the deploy", how: "done", text: "" }, [], []);
+  const same = closeCard(open, { card: "approve the deploy", how: "done", text: "" }, []);
   assert.ok("card" in same && same.card.item === "i2");
-  const part = closeCard(open, { card: "production deploy", how: "done", text: "" }, [], []);
+  const part = closeCard(open, { card: "production deploy", how: "done", text: "" }, []);
   assert.ok("card" in part && part.card.item === "i1");
 });
 
 test("closeCard closes nothing when no card or several cards match", () => {
   const open = [asked("Approve the production deploy"), asked("Approve the staging deploy")];
-  assert.deepEqual(closeCard(open, { card: "Sign in to Sentry", how: "withdrawn", text: "x" }, [], []), { failed: "no-card" });
-  assert.deepEqual(closeCard(open, { card: "Approve the", how: "withdrawn", text: "x" }, [], []), { failed: "several-cards" });
+  assert.deepEqual(closeCard(open, { card: "Sign in to Sentry", how: "withdrawn", text: "x" }, []), { failed: "no-card" });
+  assert.deepEqual(closeCard(open, { card: "Approve the", how: "withdrawn", text: "x" }, []), { failed: "several-cards" });
 });
 
 test("closeCard leaves a card that is no longer open as it is", () => {
   const open = [asked("Approve the staging deploy")];
   const close = { card: "Approve the production deploy", how: "done" as const, text: "" };
-  assert.deepEqual(closeCard(open, close, [], ["Approve the production deploy"]), { failed: "not-open" });
-  assert.deepEqual(closeCard(open, close, [], []), { failed: "no-card" });
+  assert.deepEqual(closeCard(open, close, ["Approve the production deploy"]), { failed: "not-open" });
+  assert.deepEqual(closeCard(open, close, []), { failed: "no-card" });
 });
 
 test("closeCard does not pass the exact name of a card that is no longer open on to another card holding its words", () => {
   const open = [asked("Approve the deploy to production")];
   const close = { card: "Approve the deploy", how: "done" as const, text: "" };
-  assert.deepEqual(closeCard(open, close, [], ["Approve the deploy"]), { failed: "not-open" });
-  assert.ok("card" in closeCard(open, close, [], []));
-  assert.ok("card" in closeCard([...open, asked("Approve the deploy")], close, [], ["Approve the deploy"]));
-});
-
-test("closeCard takes an answer only from the user's words after the question", () => {
-  const open = [asked("Which layout should the settings page use?", 100)];
-  const close = { card: "Which layout", how: "answered" as const, text: "Давай табы!" };
-  assert.deepEqual(closeCard(open, close, [{ text: "давай табы", at: 50 }], []), { failed: "no-quote" });
-  assert.deepEqual(closeCard(open, close, [{ text: "ок, сделай так", at: 150 }], []), { failed: "no-quote" });
-  assert.ok("card" in closeCard(open, close, [{ text: "Ну, давай табы. И ещё", at: 150 }], []));
+  assert.deepEqual(closeCard(open, close, ["Approve the deploy"]), { failed: "not-open" });
+  assert.ok("card" in closeCard(open, close, []));
+  assert.ok("card" in closeCard([...open, asked("Approve the deploy")], close, ["Approve the deploy"]));
 });
 
 test("closingOf finds the closing of this card's message only", () => {

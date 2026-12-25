@@ -39,7 +39,7 @@ export function parseClose(code: string): Close | { error: string } {
   const how = HOW[key];
   const text = [first, ...lines.slice(at + 1)].join("\n").trim();
   if (text === "" && how === "withdrawn") return { error: "Say why it no longer applies" };
-  if (text === "" && how === "answered") return { error: "Copy the user's words that answer it" };
+  if (text === "" && how === "answered") return { error: "Say what the user answered" };
   return { card, how, text };
 }
 
@@ -52,22 +52,17 @@ export function closesIn(text: string): (Close | null)[] {
   });
 }
 
-/** A message the user sent, as its words and when. */
-export type UserText = { text: string; at: number };
-
 /**
  * Close a card among the open ones: the one whose question the block names.
  * The same words win over words that only stand in a question, across every
  * card of the thread: a card already closed or answered (`notOpen`) is left
  * as it is, as when the agent writes the same block twice, and never passes
- * the block on to another card that holds its words. An answer must be the
- * user's own words, from a message sent after the question. What it closed,
- * or why it closed nothing.
+ * the block on to another card that holds its words. What it closed, or why
+ * it closed nothing.
  */
 export function closeCard(
   open: readonly AskedQuestion[],
   close: Close,
-  userTexts: readonly UserText[],
   notOpen: readonly string[],
 ): { card: AskedQuestion } | { failed: NonNullable<Closing["failed"]> } {
   const same = open.filter(({ question }) => sameWords(close.card, question));
@@ -75,19 +70,16 @@ export function closeCard(
   const cards = same.length > 0 ? same : notOpen.some((question) => sameWords(close.card, question)) ? [] : holding;
   if (cards.length === 0) return { failed: notOpen.some((question) => holdsWords(question, close.card)) ? "not-open" : "no-card" };
   if (cards.length > 1) return { failed: "several-cards" };
-  const [card] = cards;
-  if (close.how === "answered" && !userTexts.some(({ text, at }) => at > card.at && holdsWords(text, close.text))) return { failed: "no-quote" };
-  return { card };
+  return { card: cards[0] };
 }
 
 /**
- * The closing a card shows: one that closed this question, in this card's
- * message when the server knows it. A card asked again with the same words
- * in a later message is a new card.
+ * The closing a card shows: one that closed this question in this card's
+ * message. A card asked again with the same words in a later message is a
+ * new card.
  */
 export const closingOf = (closings: readonly Closing[], question: string, messageId: string): Closing | null =>
-  closings.find((closing) => closing.failed === undefined && closing.question === question && (closing.item === undefined || messageId.endsWith(`item:${closing.item}`))) ??
-  null;
+  closings.find((closing) => closing.failed === undefined && closing.question === question && messageId.endsWith(`item:${closing.item}`)) ?? null;
 
 /** What the agent is told about closing its cards, in every thread. */
 export const CLOSE_INSTRUCTIONS = `## Closing your own cards
@@ -103,7 +95,7 @@ Done: the deployment shows Ready
 - The next line says how it closes:
   - \`No longer applies: <why>\`: you found it already done, or the work changed so it does not matter. The user reads the reason on the card.
   - \`Done: <what you saw>\`: an action item you saw done yourself, such as the deploy you watched turn Ready. Never for what you did not see.
-  - \`Answered: <their words>\`: the user answered it in their message, not on the card. Copy the exact part of their message that answers it; the card shows these words.
+  - \`Answered: <their answer>\`: the user answered it in their message, not on the card. Say what they answered; the card shows it as your words.
 - To ask it again in other words, write the new block with a \`Replaces:\` line instead.
 - A card the user already put an answer on keeps it, and their answer still comes to you.
-- The block closes nothing when no open card has the words of its first line, when several open cards have them (copy more of the question), or when the \`Answered:\` words are not in a message the user sent after the question. The user sees which in a line under your reply; you are not told, so copy the words exactly.`;
+- The block closes nothing when no open card has the words of its first line, or when several open cards have them (copy more of the question). The user sees which in a line under your reply; you are not told, so copy the words exactly.`;

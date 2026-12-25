@@ -13,7 +13,6 @@ const plain = (text: string) => text.replace(/[*_`]/g, "").replace(/\s+/g, " ").
 const FAILED: Record<Exclude<Closing["failed"], "not-open" | undefined>, string> = {
   "no-card": "no open card has these words, so nothing closed",
   "several-cards": "several open cards have these words, so nothing closed",
-  "no-quote": "your messages do not have the quoted words, so the card stays open",
 };
 
 function Line({ message, index, close }: { message: ExperimentalCodeFenceRendererProps["message"]; index: number; close: Close }) {
@@ -38,7 +37,7 @@ function Line({ message, index, close }: { message: ExperimentalCodeFenceRendere
       <button type="button" className="underline decoration-dotted underline-offset-2 hover:text-foreground" onClick={open}>
         {plain(closing.question ?? close.card)}
       </button>
-      {close.text && closing.how !== "answered" && <span> — {plain(close.text)}</span>}
+      {close.text && <span> — {plain(close.text)}</span>}
     </p>
   );
 }

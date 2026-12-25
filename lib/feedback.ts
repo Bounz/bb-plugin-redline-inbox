@@ -125,11 +125,10 @@ export type Closing = {
   item?: string;
   turn?: string;
   /**
-   * No card has its words, several open ones have, the user's messages do
-   * not have the quoted words, or the card it names is closed or answered
-   * already (`not-open`: left as it is).
+   * No card has its words, several open ones have, or the card it names is
+   * closed or answered already (`not-open`: left as it is).
    */
-  failed?: "no-card" | "several-cards" | "no-quote" | "not-open";
+  failed?: "no-card" | "several-cards" | "not-open";
 };
 
 export function readClosings(metadata: Record<string, unknown>): Closing[] {
@@ -138,13 +137,16 @@ export function readClosings(metadata: Record<string, unknown>): Closing[] {
 }
 
 /**
- * The asked questions with no answer sent since they were asked: picked,
- * written or skipped on a card. An answer still in the draft does not count,
- * so the thread keeps waiting until the user sends it.
+ * The asked questions with no answer sent on their own card: picked, written
+ * or skipped. An answer still in the draft does not count, so the thread
+ * keeps waiting until the user sends it. A question kept without its message
+ * (version 0.1.0) has no card to answer on and counts as closed.
  */
 export function openQuestions(asked: readonly AskedQuestion[], annotations: readonly Annotation[]): AskedQuestion[] {
   return asked.filter(
-    ({ question, at }) => !annotations.some((annotation) => annotation.card && annotation.question === question && annotation.sentAt !== undefined && annotation.sentAt > at),
+    ({ question, item }) =>
+      item !== undefined &&
+      !annotations.some((annotation) => annotation.card?.includes(`item:${item}#`) && annotation.question === question && annotation.sentAt !== undefined),
   );
 }
 
