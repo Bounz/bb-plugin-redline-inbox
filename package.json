@@ -2,6 +2,9 @@
   "name": "bb-plugin-redline-inbox",
   "version": "0.1.5",
   "type": "module",
+  "scripts": {
+    "test": "node --test lib/*.test.ts"
+  },
   "keywords": [
     "bb-plugin",
     "comments",

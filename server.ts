@@ -7,11 +7,13 @@ import type { BbPluginApi, JsonValue } from "@get-bb/plugin-sdk";
 import {
   ANNOTATIONS_CHANGED,
   ANNOTATIONS_KEY,
+  CLOSINGS_KEY,
   formatAnnotation,
   MENTION_PROVIDER,
   parsePillId,
   QUESTIONS_KEY,
   readAnnotations,
+  readClosings,
   readQuestions,
   readReplaced,
   readRevision,
@@ -26,7 +28,9 @@ import {
 import { annotationContract } from "./lib/rpc";
 import { HIDE_ADD_TO_CHAT, INBOX_PANEL_ID, LINK_PREVIEW } from "./lib/settings";
 import { ACTION_INSTRUCTIONS } from "./lib/action";
-import { askedIn, QUESTION_INSTRUCTIONS, replacesQuestion } from "./lib/question";
+import { QUESTION_INSTRUCTIONS } from "./lib/question";
+import { CLOSE_INSTRUCTIONS, type UserText } from "./lib/close";
+import { settleTurn } from "./lib/turn";
 
 // bb's own navigation icons in its default order; "new thread" is Home.
 const HOME_ICON = "__bb__/new-thread";
@@ -196,7 +200,7 @@ export default async function plugin(bb: BbPluginApi) {
     }),
   );
 
-  bb.agents.contributeInstructions(() => `${QUESTION_INSTRUCTIONS}\n\n${ACTION_INSTRUCTIONS}`);
+  bb.agents.contributeInstructions(() => `${QUESTION_INSTRUCTIONS}\n\n${ACTION_INSTRUCTIONS}\n\n${CLOSE_INSTRUCTIONS}`);
 
   // What the agent wrote in the thread's last turn, oldest first. An agent may
   // write on after a question, so the last text alone is not enough. A
@@ -217,10 +221,32 @@ export default async function plugin(bb: BbPluginApi) {
     }
   };
 
+  // What the user wrote in the thread since a time, newest first: their own
+  // text of each message that reached the agent, without what pills add.
+  const userTextsSince = async (threadId: string, since: number) => {
+    const texts: UserText[] = [];
+    const rejected = new Set<string>();
+    let beforeSeq: number | undefined;
+    for (;;) {
+      const events = await bb.sdk.threads.events.list({ threadId, order: "desc", types: [...SEND_EVENTS], beforeSeq });
+      for (const event of events) {
+        if (event.createdAt <= since) return texts;
+        if (event.type === "client/turn/rejected") rejected.add(event.data.requestId);
+        else if (event.type === "client/turn/requested" && event.data.initiator === "user" && !rejected.has(event.data.requestId)) {
+          const own = event.data.input.flatMap((part) => (part.type === "text" && !("visibility" in part && part.visibility === "agent-only") ? [part.text] : []));
+          texts.push({ text: own.join("\n"), at: event.createdAt });
+        }
+      }
+      if (events.length === 0) return texts;
+      beforeSeq = events[events.length - 1].seq;
+    }
+  };
+
   // At the end of a turn: keep the questions of its replies, so the Inbox counts
   // the ones still unanswered after the thread moves on (a question asked again
-  // is kept once, with the time of its latest asking), and close the cards of
-  // those asked again; and forget the annotations no longer worth keeping.
+  // is kept once, with the time of its latest asking); close the cards of
+  // those asked again, and those the agent closed with a close block; and
+  // forget the annotations no longer worth keeping.
   const endTurn = async (threadId: string) => {
     // Read at once: a queued message can start the next turn right away.
     const texts = await turnTexts(threadId);
@@ -230,32 +256,16 @@ export default async function plugin(bb: BbPluginApi) {
     await inTurn(async () => {
       const metadata = await bb.sdk.threads.getPluginMetadata({ pluginId, threadId });
       const set: Record<string, JsonValue> = {};
-
-      let questions = readQuestions(metadata);
-      let closed = readReplaced(metadata);
-      // A thread can end twice with no new turn between: its texts count once.
-      const last = Math.max(0, ...questions.map(({ at }) => at));
-      for (const { text, at, item, turn } of texts.filter((written) => written.at > last)) {
-        const blocks = askedIn(text);
-        const asked = blocks.map(({ question }) => question);
-        const lines = blocks.flatMap(({ replaces }) => replaces);
-        const again = questions.filter(({ question }) => asked.includes(question) || lines.some((line) => replacesQuestion(line, question)));
-        questions = [
-          ...questions.filter((earlier) => !again.includes(earlier)),
-          ...blocks.map(({ question, holdsUp }) => ({ question, at, turnEndedAt, item, turn, ...(holdsUp && { holdsUp }) })),
-        ];
-        // A card kept without its message closes by its words, so it must not close the new card too.
-        closed = [
-          ...closed.filter((earlier) => earlier.item !== undefined || !asked.includes(earlier.question)),
-          ...again.filter((earlier) => earlier.item !== undefined || !asked.includes(earlier.question)).map((earlier) => ({ question: earlier.question, ...(earlier.item !== undefined && { item: earlier.item }) })),
-        ];
-      }
-      if (texts.some(({ text }) => askedIn(text).length > 0)) {
-        set[QUESTIONS_KEY] = questions as unknown as JsonValue;
-        set[REPLACED_KEY] = closed as unknown as JsonValue;
-      }
-
       const annotations = readAnnotations(metadata);
+
+      const cards = { questions: readQuestions(metadata), replaced: readReplaced(metadata), closings: readClosings(metadata) };
+      const settled = await settleTurn(cards, texts, annotations, turnEndedAt, (since) => userTextsSince(threadId, since));
+      if (settled) {
+        set[QUESTIONS_KEY] = settled.questions as unknown as JsonValue;
+        set[REPLACED_KEY] = settled.replaced as unknown as JsonValue;
+        set[CLOSINGS_KEY] = settled.closings as unknown as JsonValue;
+      }
+
       const kept = annotations.filter((annotation) => worthKeeping(annotation, turnEndedAt));
       if (kept.length < annotations.length) set[ANNOTATIONS_KEY] = kept as unknown as JsonValue;
 

@@ -10,7 +10,7 @@ import {
 import { AnswerField } from "@/components/answer-field";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
-import { HoldsUp, useCardAnswer } from "@/components/question-card";
+import { answeredBy, CLOSED_STATUS, ClosingNote, HoldsUp, useCardAnswer } from "@/components/question-card";
 import { parseAction, type Action } from "@/lib/action";
 import { answerKey, type Question } from "@/lib/question";
 
@@ -43,11 +43,14 @@ export function ActionView({
   action,
   answer,
   footer,
+  note,
 }: {
   cardKey: string;
   action: Action;
   answer: ActionAnswer;
   footer?: ReactNode;
+  /** A line under the card's text: what the agent said when it closed the card. */
+  note?: ReactNode;
 }) {
   // The reason as typed, and whether its field is open.
   const [reason, setReason] = useState<string | null>(null);
@@ -87,6 +90,7 @@ export function ActionView({
         )}
         {action.holdsUp && <HoldsUp work={action.holdsUp} />}
       </header>
+      {note}
       {answer.locked && answer.reason !== "" && (
         <p className="whitespace-pre-wrap border-t border-border pt-3 text-sm">
           <span className="font-semibold">Can't do it:</span> {answer.reason}
@@ -186,7 +190,9 @@ function Card({
     return <div className="h-24 animate-pulse rounded-2xl bg-muted" />;
   const done = answer.picked.has(DONE);
   const status = answer.closed
-    ? "Asked again below"
+    ? answer.closing
+      ? CLOSED_STATUS[answer.closing.how]
+      : "Asked again below"
     : answer.queued
       ? "In a queued message"
     : answer.locked
@@ -213,11 +219,12 @@ function Card({
         skipped: answer.skipped,
         canAnswer: answer.canAnswer,
         status,
-        answered: answer.locked && done,
+        answered: answer.locked && (done || (answer.closed && answeredBy(answer.closing))),
         error: answer.error,
         markDone: () => answer.set(done ? [] : [DONE], ""),
         cantDo: (reason) => answer.set([], reason),
       }}
+      note={answer.closing && <ClosingNote closing={answer.closing} kept={!answer.closed} />}
       footer={
         <Button
           size="sm"

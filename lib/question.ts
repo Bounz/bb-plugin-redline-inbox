@@ -2,7 +2,7 @@
 // Inbox's shape; the app draws it as a card. A pick or the user's own answer
 // goes to the agent as a pill in the user's next message. No React and no
 // browser APIs: the server tells the agent the format.
-import { ACTION_LANGUAGE, parseAction } from "./action";
+import { ACTION_LANGUAGE, parseAction } from "./action.ts";
 
 /** The fence languages the app draws as question cards: one pick, or several. */
 export const QUESTION_LANGUAGE = "question";
@@ -152,10 +152,14 @@ export function askedIn(text: string): { question: string; replaces: string[]; h
 
 const words = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
+/** Whether two texts have the same words, case and punctuation aside. */
+export const sameWords = (a: string, b: string) => words(a) !== "" && words(a) === words(b);
+
+/** Whether the words of `part`, in order, stand in `whole`, case and punctuation aside. */
+export const holdsWords = (whole: string, part: string) => words(part) !== "" && ` ${words(whole)} `.includes(` ${words(part)} `);
+
 /**
- * Whether a `Replaces:` line names a question: its words, in order, stand in
- * the question's text, case and punctuation aside. The agent may copy only
- * the start of a long question.
+ * Whether a `Replaces:` line names a question: its words stand in the
+ * question's text. The agent may copy only the start of a long question.
  */
-export const replacesQuestion = (line: string, question: string) =>
-  words(line) !== "" && ` ${words(question)} `.includes(` ${words(line)} `);
+export const replacesQuestion = (line: string, question: string) => holdsWords(question, line);
